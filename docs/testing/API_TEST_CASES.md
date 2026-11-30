@@ -2,7 +2,7 @@
 
 Use the same host, cookie jar, `Accept: application/json`, configured `Origin`, and CSRF setup described in the [Postman beginner guide](POSTMAN_BEGINNER_GUIDE.md). Examples use fictional `example.test` emails and local-only passwords.
 
-> **Coverage boundary:** This file does not yet contain every workbook test case. The suite currently tags 21 of the 48 expected ADN/XCT/ADM positive and negative IDs; no XCT IDs and only three ADM IDs are tagged. Do not mark unlisted workbook cases as passed. The configured local MySQL database also lacks the administration/admissions migrations, so the admissions workflow below is a documented procedure, not a live MySQL test. See the [project status report](PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+> **Coverage boundary:** This file does not yet contain every workbook test case. The suite currently tags 21 of the 48 expected ADN/XCT/ADM positive and negative IDs; no XCT IDs and only three ADM IDs are tagged. Instructor dependency tests additionally carry `TC-INS-001-P` and `TC-INS-001-N`. Do not mark unlisted workbook cases as passed. All 14 current migrations are applied to the confirmed disposable local MySQL database, but admissions and instructor HTTP workflows have not been verified against it. See the [project status report](PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 | ID | Endpoint and purpose | Prerequisite / request | Success | Useful failure test |
 |---|---|---|---|---|
@@ -38,7 +38,7 @@ Before using these endpoints, an operator must run the CLI bootstrap command for
 
 ## Admissions workflow (SQLite feature tests; MySQL workflow not yet verified)
 
-Run these steps only after the admissions migrations have been safely applied to a local development database and a dedicated account has the required admissions permissions. Keep the same authenticated session and CSRF header. Prepare an open intake with available capacity first; the API does not include course-management endpoints, so use an existing course/intake configuration where required.
+Run these steps only against an approved local development database where the admissions migrations have been safely applied and a dedicated account has the required admissions permissions. Keep the same authenticated session and CSRF header. Prepare an open intake with available capacity first; the API does not include course-management endpoints, so use an existing course/intake configuration where required.
 
 1. **Create and submit an application:** `POST /api/v1/admin/applications` with:
 
@@ -63,6 +63,34 @@ Run these steps only after the admissions migrations have been safely applied to
 9. **Check public submission:** `POST /api/v1/auth/admissions/applications` is disabled by default and returns `404` for both empty and valid request bodies. When enabled, invalid data returns `422` and a valid submission returns `201`. Do not enable public submission without the configured CAPTCHA and legal-policy integrations.
 
 The current SQLite feature tests exercise create/review/accept/admit, waitlist/withdrawal, capacity/rejection validation, and the public flag. Only `TC-ADM-001-P`, `TC-ADM-002-P`, and `TC-ADM-004-N` are explicitly attached as workbook groups. The disabled-feature empty-body regression is also covered, but is not assigned a workbook ID because the workbook is unavailable in this workspace. None of these admissions success steps was executed against MySQL.
+
+## Instructor creation (SQLite feature tests; live MySQL request not verified)
+
+The local development schema includes the instructor table, but there is no prepared active administrator account for a live authenticated test. Seed and bootstrap an approved local test administrator before trying this through Postman. Never use production credentials or seed a production database as part of this test.
+
+| ID | Endpoint and purpose | Prerequisite / request | Success | Useful failure test |
+|---|---|---|---|---|
+| TC-INS-001-P | `POST /api/v1/admin/instructors` — create an active instructor and optionally invite an account | Sign in as an administrator with `Instructors.Create`. Send the required profile fields and `create_user_account: true`. | `201`; instructor is active, invited user is initially inactive/unverified, has only the trusted Instructor role, and invitation is dispatched. Response does not expose a password or invitation token. | Omit `create_user_account`; instructor is still created but no user or invitation is made. |
+| TC-INS-001-N | `POST /api/v1/admin/instructors` — prevent duplicate email account creation | Repeat the request with an email already assigned to an instructor. | `422` email validation error; no duplicate instructor, user, or invitation is created. | An email already used by a user is also rejected; a user without `Instructors.Create` receives `403`. Extra role IDs cannot grant a privileged role. |
+
+Example request:
+
+```json
+{
+  "staff_id": "STAFF-001",
+  "first_name": "Mary",
+  "last_name": "Bello",
+  "email": "bello@example.test",
+  "phone": "08012345678",
+  "qualifications": ["BSc Education"],
+  "specialisation": "Mathematics",
+  "employment_type": "Full-time",
+  "start_date": "2026-01-15",
+  "create_user_account": true
+}
+```
+
+The endpoint has focused SQLite feature tests for account creation, duplicate addresses, permission denial, ignored privileged role input, and creating an instructor without a user account. Its migration has been applied to local MySQL, but live HTTP behavior and invitation delivery have not been verified.
 
 ## Uploading a profile photo
 

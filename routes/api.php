@@ -7,7 +7,15 @@ use App\Http\Controllers\Api\V1\Admin\ApplicationController;
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\CampusController;
 use App\Http\Controllers\Api\V1\Admin\DepartmentController;
+use App\Http\Controllers\Api\V1\Admin\InstructorController;
 use App\Http\Controllers\Api\V1\Admin\IntakeController;
+use App\Http\Controllers\Api\V1\Admin\CourseController;
+use App\Http\Controllers\Api\V1\Admin\AcademicClassController;
+use App\Http\Controllers\Api\V1\Admin\ClassEnrollmentController;
+use App\Http\Controllers\Api\V1\Admin\ScheduleController;
+use App\Http\Controllers\Api\V1\Admin\AttendanceController;
+use App\Http\Controllers\Api\V1\Admin\FinanceController;
+use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\PermissionController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RoomController;
@@ -137,6 +145,114 @@ Route::prefix('v1/admin')
         Route::post('/users', [UserController::class, 'store'])
             ->middleware('permission:Users.Manage')
             ->name('users.store');
+        Route::post('/instructors', [InstructorController::class, 'store'])
+            ->middleware('permission:Instructors.Create')
+            ->name('instructors.store');
+        Route::get('/course-categories', [CourseController::class, 'categoryIndex'])
+            ->middleware('permission:Courses.Manage')
+            ->name('course-categories.index');
+        Route::post('/course-categories', [CourseController::class, 'categoryStore'])
+            ->middleware('permission:Courses.Manage')
+            ->name('course-categories.store');
+        Route::patch('/course-categories/{category}', [CourseController::class, 'categoryUpdate'])
+            ->middleware('permission:Courses.Manage')
+            ->name('course-categories.update');
+        Route::delete('/course-categories/{category}', [CourseController::class, 'categoryDestroy'])
+            ->middleware('permission:Courses.Manage')
+            ->name('course-categories.destroy');
+        Route::get('/courses', [CourseController::class, 'index'])
+            ->middleware('permission:Courses.View')
+            ->name('courses.index');
+        Route::post('/courses', [CourseController::class, 'store'])
+            ->middleware('permission:Courses.Create')
+            ->name('courses.store');
+        Route::get('/courses/{course}', [CourseController::class, 'show'])
+            ->middleware('permission:Courses.View')
+            ->name('courses.show');
+        Route::patch('/courses/{course}', [CourseController::class, 'update'])
+            ->middleware('permission:Courses.Edit')
+            ->name('courses.update');
+        Route::post('/courses/{course}/publish', [CourseController::class, 'publish'])
+            ->middleware('permission:Courses.Edit')
+            ->name('courses.publish');
+        Route::post('/courses/{course}/archive', [CourseController::class, 'archive'])
+            ->middleware('permission:Courses.Archive')
+            ->name('courses.archive');
+        Route::put('/courses/{course}/fees', [CourseController::class, 'fees'])
+            ->middleware('permission:Courses.ManageFees')
+            ->name('courses.fees');
+
+        Route::get('/classes', [AcademicClassController::class, 'index'])
+            ->middleware('permission:Classes.View')
+            ->name('classes.index');
+        Route::post('/classes', [AcademicClassController::class, 'store'])
+            ->middleware('permission:Classes.Create')
+            ->name('classes.store');
+        Route::get('/classes/{academicClass}', [AcademicClassController::class, 'show'])
+            ->middleware('permission:Classes.View')
+            ->name('classes.show');
+        Route::patch('/classes/{academicClass}/capacity', [AcademicClassController::class, 'capacity'])
+            ->middleware('permission:Classes.Edit')
+            ->name('classes.capacity');
+        Route::post('/classes/{academicClass}/publish', [AcademicClassController::class, 'publish'])
+            ->middleware('permission:Classes.Edit')
+            ->name('classes.publish');
+        Route::post('/classes/{academicClass}/close', [AcademicClassController::class, 'close'])
+            ->middleware('permission:Classes.Edit')
+            ->name('classes.close');
+        Route::post('/classes/{academicClass}/instructors', [AcademicClassController::class, 'assignInstructor'])
+            ->middleware('permission:Classes.Edit')
+            ->name('classes.instructors.assign');
+        Route::get('/classes/{academicClass}/roster', [AcademicClassController::class, 'roster'])
+            ->middleware('permission:Classes.View')
+            ->name('classes.roster');
+
+        Route::post('/class-enrollments', [ClassEnrollmentController::class, 'store'])
+            ->middleware('permission:Enrollment.Create')
+            ->name('class-enrollments.store');
+        Route::post('/class-enrollments/{enrollment}/transfer', [ClassEnrollmentController::class, 'transfer'])
+            ->middleware('permission:Enrollment.Transfer')
+            ->name('class-enrollments.transfer');
+        Route::post('/class-enrollments/{enrollment}/withdraw', [ClassEnrollmentController::class, 'withdraw'])
+            ->middleware('permission:Enrollment.Withdraw')
+            ->name('class-enrollments.withdraw');
+        Route::post('/class-enrollments/bulk', [ClassEnrollmentController::class, 'bulk'])
+            ->middleware('permission:Enrollment.Create')
+            ->name('class-enrollments.bulk');
+
+        Route::get('/scheduled-sessions', [ScheduleController::class, 'index'])
+            ->middleware('permission:Schedule.View')
+            ->name('scheduled-sessions.index');
+        Route::post('/scheduled-sessions', [ScheduleController::class, 'store'])
+            ->middleware('permission:Schedule.Create')
+            ->name('scheduled-sessions.store');
+        Route::post('/scheduled-sessions/{session}/cancel', [ScheduleController::class, 'cancel'])
+            ->middleware('permission:Schedule.Cancel')
+            ->name('scheduled-sessions.cancel');
+
+        Route::post('/scheduled-sessions/{session}/attendance', [AttendanceController::class, 'store'])
+            ->middleware('permission:Attendance.Mark')
+            ->name('attendance.store');
+        Route::patch('/scheduled-sessions/{session}/attendance/{record}', [AttendanceController::class, 'update'])
+            ->middleware('permission:Attendance.Correct')
+            ->name('attendance.update');
+        Route::get('/attendance/export', [AttendanceController::class, 'export'])
+            ->middleware('permission:Attendance.Export')
+            ->name('attendance.export');
+
+        Route::get('/invoices', [FinanceController::class, 'invoiceIndex'])
+            ->middleware('permission:Payments.View')
+            ->name('invoices.index');
+        Route::post('/payments', [FinanceController::class, 'recordPayment'])
+            ->middleware('permission:Payments.Record')
+            ->name('payments.store');
+        Route::get('/payments', [FinanceController::class, 'paymentIndex'])
+            ->middleware('permission:Payments.View')
+            ->name('payments.index');
+
+        Route::get('/dashboard', [DashboardController::class, 'show'])
+            ->middleware('permission:Dashboard.View')
+            ->name('dashboard.show');
         Route::post('/users/{user}/invitation', [UserController::class, 'resendInvitation'])
             ->whereNumber('user')
             ->middleware('permission:Users.Manage')

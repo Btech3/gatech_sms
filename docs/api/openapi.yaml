@@ -9,12 +9,12 @@ info:
     protected administration endpoints. The initial System Administrator is
     assigned only through the controlled Artisan bootstrap command. Campus
     assignments are enforced for campus, room, intake, holiday, user, and
-    admissions access where applicable. User-administration and admissions
-    operations are defined, but the corresponding migrations must be applied
-    before they can run against the configured MySQL database. Sensitive roles
-    require authenticator-app TOTP MFA; the MFA migration and live database
-    deployment have not yet been applied or verified. A user-facing portal UI
-    is not implemented.
+    admissions access where applicable. Administration, admissions, instructor,
+    and MFA migrations are included and must be applied in each target
+    environment through its approved release process. The local development
+    database state does not establish staging or production readiness. Sensitive
+    roles require authenticator-app TOTP MFA. A user-facing portal UI is not
+    implemented.
 servers:
   - url: /
     description: Current host and scheme used to open Swagger UI
@@ -35,8 +35,22 @@ tags:
     description: Protected roles, permissions, academy setup, settings, and audit APIs
   - name: Users
     description: Protected user administration and invitation management
+  - name: Instructors
+    description: Protected instructor record creation and optional account invitation
   - name: Admissions
     description: Application review, decisions, admission, withdrawal, and optional public submission
+  - name: Courses
+    description: Course catalogue, categories, lifecycle, and fee versions
+  - name: Classes
+    description: Academic classes, capacity, instructors, rosters, and class enrollment
+  - name: Schedule
+    description: Timetable and scheduled class sessions
+  - name: Attendance
+    description: Session attendance marking, correction, and export
+  - name: Finance
+    description: Real invoices, payments, allocations, and ledger summaries
+  - name: Dashboard
+    description: Permission-aware summaries built from operational records
 paths:
   /api/v1/admin/roles:
     get:
@@ -1779,6 +1793,46 @@ paths:
           description: Public admissions are disabled.
         '422':
           $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/instructors:
+    post:
+      tags: [Instructors]
+      operationId: createInstructor
+      summary: Create an active instructor
+      description: Requires Instructors.Create. When create_user_account is true, the backend assigns only the Instructor role and queues a 48-hour invitation. Request-supplied role IDs are ignored.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstructorCreateRequest'
+            example:
+              staff_id: STAFF-001
+              first_name: Mary
+              last_name: Bello
+              email: mary.bello@example.test
+              phone: "08012345678"
+              qualifications: [BSc Education]
+              specialisation: Mathematics
+              employment_type: Full-time
+              start_date: "2026-01-15"
+              create_user_account: true
+      responses:
+        '201':
+          description: Active instructor created; an invitation is queued when requested.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstructorResourceEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /api/v1/admin/users:
     get:
       tags: [Administration]
@@ -2011,6 +2065,241 @@ paths:
           description: Waitlisted application accepted.
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/admin/course-categories:
+    get:
+      tags: [Courses]
+      operationId: listCourseCategories
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Course categories.}}
+    post:
+      tags: [Courses]
+      operationId: createCourseCategory
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Category created.}}
+  /api/v1/admin/course-categories/{category}:
+    patch:
+      tags: [Courses]
+      operationId: updateCourseCategory
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Category updated.}}
+    delete:
+      tags: [Courses]
+      operationId: deleteCourseCategory
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'204': {description: Category deleted.}}
+  /api/v1/admin/courses:
+    get:
+      tags: [Courses]
+      operationId: listCourses
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Course catalogue.}}
+    post:
+      tags: [Courses]
+      operationId: createCourse
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Draft course created.}}
+  /api/v1/admin/courses/{course}:
+    get:
+      tags: [Courses]
+      operationId: getCourse
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Course details.}}
+    patch:
+      tags: [Courses]
+      operationId: updateCourse
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Course updated.}}
+  /api/v1/admin/courses/{course}/publish:
+    post:
+      tags: [Courses]
+      operationId: publishCourse
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Course published.}}
+  /api/v1/admin/courses/{course}/archive:
+    post:
+      tags: [Courses]
+      operationId: archiveCourse
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Course archived.}}
+  /api/v1/admin/courses/{course}/fees:
+    put:
+      tags: [Courses]
+      operationId: versionCourseFees
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Fee version created.}}
+  /api/v1/admin/classes:
+    get:
+      tags: [Classes]
+      operationId: listClasses
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Class list.}}
+    post:
+      tags: [Classes]
+      operationId: createClass
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Draft class created.}}
+  /api/v1/admin/classes/{academicClass}:
+    get:
+      tags: [Classes]
+      operationId: getClass
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Class details.}}
+  /api/v1/admin/classes/{academicClass}/capacity:
+    patch:
+      tags: [Classes]
+      operationId: updateClassCapacity
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Capacity updated.}}
+  /api/v1/admin/classes/{academicClass}/publish:
+    post:
+      tags: [Classes]
+      operationId: publishClass
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Class published.}}
+  /api/v1/admin/classes/{academicClass}/close:
+    post:
+      tags: [Classes]
+      operationId: closeClass
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Class closed.}}
+  /api/v1/admin/classes/{academicClass}/instructors:
+    post:
+      tags: [Classes]
+      operationId: assignClassInstructor
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Instructor assigned.}}
+  /api/v1/admin/classes/{academicClass}/roster:
+    get:
+      tags: [Classes]
+      operationId: getClassRoster
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Class roster.}}
+  /api/v1/admin/class-enrollments:
+    post:
+      tags: [Classes]
+      operationId: createClassEnrollment
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Student enrolled.}}
+  /api/v1/admin/class-enrollments/bulk:
+    post:
+      tags: [Classes]
+      operationId: bulkEnrollStudents
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Bulk enrollment result.}}
+  /api/v1/admin/class-enrollments/{enrollment}/transfer:
+    post:
+      tags: [Classes]
+      operationId: transferClassEnrollment
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Student transferred.}}
+  /api/v1/admin/class-enrollments/{enrollment}/withdraw:
+    post:
+      tags: [Classes]
+      operationId: withdrawClassEnrollment
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Enrollment withdrawn.}}
+  /api/v1/admin/scheduled-sessions:
+    get:
+      tags: [Schedule]
+      operationId: listScheduledSessions
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Scheduled sessions.}}
+    post:
+      tags: [Schedule]
+      operationId: createScheduledSession
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Session scheduled.}}
+  /api/v1/admin/scheduled-sessions/{session}/cancel:
+    post:
+      tags: [Schedule]
+      operationId: cancelScheduledSession
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Session cancelled.}}
+  /api/v1/admin/scheduled-sessions/{session}/attendance:
+    post:
+      tags: [Attendance]
+      operationId: markAttendance
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Attendance recorded.}}
+  /api/v1/admin/scheduled-sessions/{session}/attendance/{record}:
+    patch:
+      tags: [Attendance]
+      operationId: correctAttendance
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'200': {description: Attendance corrected.}}
+  /api/v1/admin/attendance/export:
+    get:
+      tags: [Attendance]
+      operationId: exportAttendance
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: CSV export.}}
+  /api/v1/admin/invoices:
+    get:
+      tags: [Finance]
+      operationId: listInvoices
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Invoice list.}}
+  /api/v1/admin/payments:
+    get:
+      tags: [Finance]
+      operationId: listPayments
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Payment list.}}
+    post:
+      tags: [Finance]
+      operationId: recordPayment
+      security: [{sessionCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      responses: {'201': {description: Payment recorded and allocated.}}
+  /api/v1/admin/dashboard:
+    get:
+      tags: [Dashboard]
+      operationId: getDashboard
+      security: [{sessionCookie: []}]
+      responses: {'200': {description: Real-data dashboard summary.}}
 components:
   securitySchemes:
     sessionCookie:
@@ -2048,6 +2337,82 @@ components:
         type: integer
         minimum: 1
   schemas:
+    InstructorCreateRequest:
+      type: object
+      required: [staff_id, first_name, last_name, email, phone, qualifications, specialisation, employment_type, start_date]
+      properties:
+        staff_id:
+          type: string
+          maxLength: 40
+        first_name:
+          type: string
+          maxLength: 120
+        last_name:
+          type: string
+          maxLength: 120
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        phone:
+          type: string
+          maxLength: 30
+        qualifications:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 255
+        specialisation:
+          type: string
+          maxLength: 180
+        employment_type:
+          type: string
+          maxLength: 80
+        start_date:
+          type: string
+          format: date
+        create_user_account:
+          type: boolean
+          default: false
+    InstructorResourceEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, user_id, staff_id, first_name, last_name, email, phone, qualifications, specialisation, employment_type, start_date, status]
+          properties:
+            id:
+              type: integer
+            user_id:
+              type: [integer, 'null']
+            staff_id:
+              type: string
+            first_name:
+              type: string
+            last_name:
+              type: string
+            email:
+              type: string
+              format: email
+            phone:
+              type: string
+            qualifications:
+              type: array
+              items:
+                type: string
+            specialisation:
+              type: string
+            employment_type:
+              type: string
+            start_date:
+              type: [string, 'null']
+              format: date
+            status:
+              type: string
+              enum: [active, inactive]
     UserInviteRequest:
       type: object
       required: [first_name, last_name, email, role_ids]

@@ -15,10 +15,16 @@ class Course extends Model
 
     protected $fillable = [
         'department_id',
+        'category_id',
         'code',
         'name',
         'description',
+        'status',
+        'delivery_mode',
+        'default_capacity',
         'duration_months',
+        'duration_unit',
+        'version',
         'fee_amount',
         'currency',
         'prerequisites',
@@ -29,6 +35,8 @@ class Course extends Model
     {
         return [
             'duration_months' => 'integer',
+            'default_capacity' => 'integer',
+            'version' => 'integer',
             'fee_amount' => 'decimal:2',
             'prerequisites' => 'array',
             'is_active' => 'boolean',
@@ -43,5 +51,15 @@ class Course extends Model
     public function intakes(): HasMany
     {
         return $this->hasMany(Intake::class);
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(CourseCategory::class, 'category_id');
+    }
+
+    public function classes(): HasMany
+    {
+        return $this->hasMany(AcademicClass::class, 'course_id');
     }
 }

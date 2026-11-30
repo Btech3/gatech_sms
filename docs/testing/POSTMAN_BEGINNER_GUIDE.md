@@ -44,7 +44,7 @@ This guide uses the API that exists today: a session cookie, not an access token
 
    Leave this PowerShell window open while testing.
 
-   Before testing administration or admissions, run `php artisan migrate:status`. The current local MySQL database has five pending application migrations; do not apply them until you have confirmed the database is disposable/development-only and backed it up. The full, current status and live Swagger results are in [Project status and live API verification](PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+   Before testing administration or admissions, run `php artisan migrate:status`. The confirmed disposable local MySQL database currently shows all 14 migrations as applied. This does not confirm any other environment. Check `.env` and take an approved backup before changing another database; use the [production release runbook](PRODUCTION_RELEASE_RUNBOOK.md) for staging or production.
 9. Open a second PowerShell window in the project directory and run `php artisan queue:work database`. Leave it open while testing registration so queued verification mail is processed. The default local `log` mailer records the message; it does not send mail to an inbox.
 10. For each request, use `{{base_url}}` at the start of the URL. Save it into the collection with **Save**.
 
@@ -105,9 +105,9 @@ This flow applies to accounts assigned a configured sensitive role. Use a dedica
 
 For every POST, keep the same cookie jar and send the current decoded `XSRF-TOKEN` cookie as `X-XSRF-TOKEN`. Do not export or share a Postman collection containing cookies, MFA setup secrets, or recovery codes.
 
-## Swagger verification already performed
+## Previous Swagger checks and current server availability
 
-The local Swagger UI at `http://127.0.0.1:8010/docs/api` was used to make the following requests:
+These requests were previously executed against the local Swagger UI at `http://127.0.0.1:8010/docs/api`:
 
 | Request | Expected result | Observed result |
 |---|---|---|
@@ -116,7 +116,7 @@ The local Swagger UI at `http://127.0.0.1:8010/docs/api` was used to make the fo
 | `POST /api/v1/auth/register` with `{}` | `422` with required-field errors | `422` with all five required fields reported |
 | `POST /api/v1/auth/admissions/applications` with `{}` | `404` while public admissions are disabled; no application created | The earlier live check returned `422` before the middleware fix. The new SQLite regression test confirms the disabled gate returns `404` before validation; live HTTP has not yet been rechecked. |
 
-At the time of the earlier live check, `GET /up` returned `200` and Swagger loaded 68 documented API operations. The current route table and OpenAPI specification now include 72 operations after adding four MFA endpoints, but those changes have not been retested in the live Swagger UI. These earlier results are live local HTTP results, not SQLite test results. A valid login and successful business-data operation were not tested: no active, email-verified local account with known test credentials exists, and the administration/admissions tables are missing from the previously inspected MySQL schema. The invalid requests above do not create accounts or applications.
+The prior checks were live local HTTP results, not SQLite test results. Since then, the route table and OpenAPI specification have grown to 73 versioned API operations, including MFA and instructor creation. For this update, a temporary local server returned `200` from `/up`, `/docs/api`, and `/docs/api/openapi.yaml`; the served OpenAPI bytes matched the repository file and included the instructor operation and schemas. The server was then stopped. The instructor operation itself and Swagger's rendered view of that new operation were not exercised. A successful login and authenticated business operation remain unverified: there is no active, verified local administrator with known test credentials. The confirmed disposable local MySQL database now has all 14 migrations applied, but its roles and permissions have not been seeded. The invalid requests above do not create accounts or applications.
 
 ## Phase A: test roles and permissions
 
@@ -254,7 +254,37 @@ These steps use the same authenticated Postman session as the role tests. The AP
 11. **Search audit logs:** send `GET {{base_url}}/api/v1/admin/audit-logs?entity_type=student&entity_id=456`. You can also filter by `user_id`, `module`, `action`, `from`, and `to`; `per_page` can be 25, 50, or 100.
 12. **Export audit logs:** send `GET {{base_url}}/api/v1/admin/audit-logs/export` with the same filters. Expect a CSV download. The export itself is audited. Try `DELETE {{base_url}}/api/v1/admin/audit-logs/{id}`; it returns `405`, logs the attempt, and keeps the original row.
 
-The repository includes an admissions API foundation and related student/enrollment models, but there is no applicant/student portal UI or production payment workflow. Admissions success flows were tested only on SQLite; the current MySQL database is missing the required migrations. These manual setup steps do not verify frontend or operational acceptance criteria.
+The repository includes an admissions API foundation and related student/enrollment models, but there is no applicant/student portal UI or production payment workflow. Admissions success flows have SQLite feature tests, but have not been verified through a live MySQL HTTP workflow. These manual setup steps do not verify frontend or operational acceptance criteria.
+
+## Phase B: create an instructor record
+
+This is the first dependency step toward real class and schedule data. Do not treat it as a dashboard feature. The endpoint requires an authenticated user with `Instructors.Create`; a user role supplied in the request cannot grant additional access. Before trying it, start Laravel, ensure the local database migrations are applied, seed the role/permission catalogue through the approved local setup, and sign in as an authorized test administrator. The application currently has no prepared administrator credentials, so the steps below are a manual procedure, not a claim that a live request has passed.
+
+1. In Postman, use the same host and cookie jar from **Set up the cookie session**. Confirm that the signed-in test administrator can access protected API routes.
+2. Create a request named `Create instructor`. Select **POST** and enter `{{base_url}}/api/v1/admin/instructors`.
+3. Add `Accept: application/json`, the configured `Origin`, `Content-Type: application/json`, the session cookie, and the current URL-decoded `X-XSRF-TOKEN` header.
+4. Select **Body → raw → JSON** and enter:
+
+   ```json
+   {
+     "staff_id": "STAFF-001",
+     "first_name": "Mary",
+     "last_name": "Bello",
+     "email": "mary.bello@example.test",
+     "phone": "08012345678",
+     "qualifications": ["BSc Education"],
+     "specialisation": "Mathematics",
+     "employment_type": "Full-time",
+     "start_date": "2026-01-15",
+     "create_user_account": true
+   }
+   ```
+
+5. Select **Send**. Expect `201` and an instructor record in the response. When `create_user_account` is true, the server creates an inactive, unverified user with only the Instructor role and queues an invitation; the response must not contain a password, invitation token, or secret. The invitee becomes active only after accepting the invitation.
+6. Submit the same instructor email again. Expect `422` and no second instructor or user. If the acting account lacks `Instructors.Create`, expect `403`; if no session exists, expect `401`.
+7. Check that the created instructor and optional user/account invitation are present in the local database or response as appropriate. Do not claim that notification delivery succeeded merely because the invitation was queued.
+
+The route has focused automated feature tests on SQLite and its migration has been applied to the disposable local MySQL database. The live request, notification delivery, and current Swagger rendering remain unverified while the server is unavailable.
 
 ## Troubleshooting
 

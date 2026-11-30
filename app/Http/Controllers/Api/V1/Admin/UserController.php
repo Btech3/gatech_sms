@@ -7,21 +7,18 @@ use App\Http\Requests\Api\V1\Admin\InviteUserRequest;
 use App\Http\Resources\Api\V1\Admin\AdminUserResource;
 use App\Models\Role;
 use App\Models\User;
-use App\Models\UserInvitation;
 use App\Notifications\Auth\UserInvitationNotification;
 use App\Services\Audit\AuditLogger;
+use App\Services\Auth\CreateUserInvitation;
 use App\Services\Auth\InvalidateUserSessions;
 use App\Services\Authorization\CampusAccess;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 class UserController extends Controller
@@ -40,88 +37,13 @@ class UserController extends Controller
 
     public function store(
         InviteUserRequest $request,
-        CampusAccess $campusAccess,
-        AuditLogger $auditLogger,
+        CreateUserInvitation $createUserInvitation,
     ): JsonResponse {
         $actor = $this->actor($request);
         $attributes = $request->validated();
-        $roles = Role::query()
-            ->with('permissions:id,name')
-            ->whereIn('id', $attributes['role_ids'])
-            ->get();
-
-        if ($roles->count() !== count(array_unique($attributes['role_ids']))) {
-            throw ValidationException::withMessages([
-                'role_ids' => ['One or more selected roles are no longer available.'],
-            ]);
-        }
-
-        if ($roles->contains(fn (Role $role): bool => $role->is_bootstrap)) {
-            throw ValidationException::withMessages([
-                'role_ids' => ['The protected System Administrator role cannot be assigned through this endpoint.'],
-            ]);
-        }
-
-        foreach ($attributes['campus_ids'] ?? [] as $campusId) {
-            $campusAccess->findFor($actor, $campusId);
-        }
-
-        $this->ensureCanGrantRoles($actor, $roles, $auditLogger, $request);
-
-        $plainToken = Str::random(64);
-        $user = DB::transaction(function () use ($attributes, $roles, $plainToken, $actor, $auditLogger, $request): User {
-            $user = User::query()->createOrFirst(
-                ['email' => $attributes['email']],
-                [
-                    'first_name' => $attributes['first_name'],
-                    'last_name' => $attributes['last_name'],
-                    'name' => trim($attributes['first_name'].' '.$attributes['last_name']),
-                    'phone' => $attributes['phone'] ?? null,
-                    'password' => Str::random(64),
-                ],
-            );
-
-            if (! $user->wasRecentlyCreated) {
-                throw ValidationException::withMessages([
-                    'email' => ['The email address already has an account.'],
-                ]);
-            }
-
-            $user->forceFill([
-                'is_active' => false,
-                'email_verified_at' => null,
-            ])->save();
-            $user->roles()->sync($roles->modelKeys());
-            $user->campuses()->sync(collect($attributes['campus_ids'] ?? [])
-                ->mapWithKeys(fn (int $campusId, int $index): array => [
-                    $campusId => ['is_primary' => $index === 0],
-                ])->all());
-
-            UserInvitation::query()->create([
-                'user_id' => $user->id,
-                'token_hash' => hash('sha256', $plainToken),
-                'expires_at' => now()->addHours(48),
-            ]);
-
-            $auditLogger->record(
-                $actor,
-                'Users',
-                'invited',
-                'user',
-                $user->id,
-                afterValues: [
-                    'email' => $user->email,
-                    'role_names' => $roles->pluck('name')->all(),
-                    'campus_ids' => $attributes['campus_ids'],
-                    'is_active' => false,
-                ],
-                request: $request,
-            );
-
-            return $user;
-        });
-
-        $user->notify(new UserInvitationNotification($this->invitationUrl($user, $plainToken)));
+        $invitation = $createUserInvitation->handle($actor, $attributes, $request);
+        $user = $invitation['user'];
+        $user->notify(new UserInvitationNotification($this->invitationUrl($user, $invitation['token'])));
 
         return (new AdminUserResource($user->load(['roles:id,name', 'campuses:id,name'])))
             ->additional(['message' => 'The invitation notification has been queued.'])
@@ -263,43 +185,6 @@ class UserController extends Controller
         );
 
         return response()->json(['message' => 'Password reset instructions were requested.'], 202);
-    }
-
-    /**
-     * @param  Collection<int, Role>  $roles
-     */
-    private function ensureCanGrantRoles(
-        User $actor,
-        Collection $roles,
-        AuditLogger $auditLogger,
-        Request $request,
-    ): void {
-        if ($actor->isBootstrapAdministrator()) {
-            return;
-        }
-
-        $actorPermissions = $actor->permissionNames()->all();
-        $requestedPermissions = $roles->flatMap(fn (Role $role) => $role->permissions->pluck('name'))->unique();
-        $forbidden = $requestedPermissions
-            ->reject(fn (string $permission): bool => in_array($permission, $actorPermissions, true))
-            ->values()
-            ->all();
-
-        if ($forbidden === []) {
-            return;
-        }
-
-        $auditLogger->record(
-            $actor,
-            'Authorization',
-            'user_role_assignment_denied',
-            'user',
-            null,
-            afterValues: ['permissions' => $forbidden],
-            request: $request,
-        );
-
-        throw new AuthorizationException('You cannot assign roles with permissions you do not have.');
     }
 
     private function usersVisibleTo(User $actor, CampusAccess $campusAccess): Builder

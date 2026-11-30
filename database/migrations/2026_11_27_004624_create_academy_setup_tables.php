@@ -109,7 +109,10 @@ return new class extends Migration
             $table->boolean('is_active')->default(true);
             $table->timestamps();
             $table->unique(['academic_session_id', 'campus_id', 'name']);
-            $table->index(['is_active', 'applications_open_at', 'applications_close_at']);
+            $table->index(
+                ['is_active', 'applications_open_at', 'applications_close_at'],
+                'intakes_active_application_window_index'
+            );
         });
 
         Schema::create('academic_holidays', function (Blueprint $table) {

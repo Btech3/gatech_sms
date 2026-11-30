@@ -1,6 +1,6 @@
 # Endpoint inventory
 
-This inventory was checked against Laravel's registered route table and the route/controller implementation. The application currently registers 72 versioned API operations; the OpenAPI document contains the same 72 operations. The full route table contains 79 rows, including seven web, documentation, health, storage, or development-tool routes. These counts describe registered code, not successful execution against the configured database. A previous MySQL inspection found the RBAC, academy setup, user-campus, invitation, and admissions migrations pending; the MFA migration was added afterward and has not been applied. See the [live verification report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+This inventory was checked against Laravel's registered route table and the route/controller implementation. The application currently registers 73 versioned API operations; the OpenAPI document contains the same 73 operations. The full route table contains 80 rows, including seven web, documentation, health, storage, or development-tool routes. These counts describe registered code, not successful execution against every environment. All 14 current migrations have been applied to the confirmed disposable local MySQL database; staging and production remain unverified. See the [live verification report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 ## Versioned authentication API
 
@@ -95,6 +95,11 @@ System-setting keys have explicit validation and do not accept provider credenti
 | API-066 | Admissions | `POST /api/v1/admin/applications/{application}/withdraw` | Withdraw an application | Sanctum session; `Admissions.Manage` | Implemented; feature-tested |
 | API-067 | Admissions | `POST /api/v1/admin/applications/{application}/waitlist/promote` | Promote the first FIFO waitlist entry | Sanctum session; `Admissions.Decide` | Implemented; feature-tested |
 | API-068 | Admissions | `POST /api/v1/auth/admissions/applications` | Optional public application submission | Public; feature flag disabled by default | Implemented; feature-tested |
+| API-069 | MFA | `POST /api/v1/auth/mfa/enrollment/start` | Start authenticator-app enrollment for an active MFA challenge | Session challenge required | Implemented; feature-tested |
+| API-070 | MFA | `POST /api/v1/auth/mfa/enrollment/confirm` | Confirm TOTP enrollment and issue recovery codes | Session challenge required | Implemented; feature-tested |
+| API-071 | MFA | `POST /api/v1/auth/mfa/verify` | Complete a returning user's MFA challenge | Session challenge required | Implemented; feature-tested |
+| API-072 | MFA | `POST /api/v1/auth/mfa/recovery` | Complete MFA with a one-time recovery code | Session challenge required | Implemented; feature-tested |
+| API-073 | Instructors | `POST /api/v1/admin/instructors` | Create an active instructor and optionally create an invited user account with the trusted Instructor role | Sanctum session; `Instructors.Create` | Implemented; SQLite feature-tested; MySQL schema migrated |
 
 Protected administrator APIs reject public role assignment to the bootstrap role. Public registration remains unprivileged.
 
@@ -102,7 +107,7 @@ Protected administrator APIs reject public role assignment to the bootstrap role
 
 Laravel's registered route count is tracked separately from the versioned business endpoints. The following are web, framework, or tooling routes, not versioned business API operations:
 
-The current route table contains 79 entries: 72 versioned API operations and 7 web, framework, documentation, or development-tool routes.
+The current route table contains 80 entries: 73 versioned API operations and 7 web, framework, documentation, or development-tool routes.
 
 | Route | Owner | Purpose / documentation status |
 |---|---|---|
@@ -124,6 +129,6 @@ The current route table contains 79 entries: 72 versioned API operations and 7 w
 - Production HTTP requests are rejected with `400`; use HTTPS in production.
 - Administrative lists default to 50 records per page. Audit logs support user, module, action, entity, and date filters with 25/50/100 page sizes.
 
-User invitations and administration, and the admissions workflow, have route/controller foundations and SQLite feature tests, but their migrations have not been applied to the configured MySQL database. Public admissions is disabled by default. TOTP MFA is implemented for configured sensitive roles and covered by SQLite feature tests, but its schema migration and live database workflow remain unverified. A responsive portal UI (XCT-002) and legacy-data import process (XCT-004) are not implemented. Operational backup, encryption, privacy, and retention guarantees require deployment configuration and verification. The automated test suite does not yet carry all workbook test-case IDs; see the [project status report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+All current migrations are applied to the confirmed disposable local MySQL database. Role and permission seeding has not been run there, and no active, verified administrator credentials are available for live authenticated tests. The API server on port 8010 was unavailable at the latest check. Admissions, MFA, and instructor workflows have SQLite feature coverage; only the instructor schema migration has been additionally applied on the local MySQL database. A responsive portal UI (XCT-002) and legacy-data import process (XCT-004) are not implemented. Operational backup, encryption, privacy, and retention guarantees require deployment configuration and verification. The automated test suite does not yet carry all workbook test-case IDs; see the [project status report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 See the [OpenAPI specification](openapi.yaml) for request schemas and response examples.

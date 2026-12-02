@@ -5,7 +5,7 @@ This runbook covers a safe release of the Laravel API backend. It is an operatio
 ## Current release boundary
 
 - No production deployment or production/MySQL database connection, migration, or seeding was performed for this work. Automated tests used their isolated SQLite test database.
-- The user-confirmed local database is the disposable `gatech_sms_clean_db`; the current local migration status shows all 14 migrations applied. This is not a production target or evidence about staging/production.
+- The last checked local migration status for `gatech_sms_clean_db` showed 14 migrations applied and the academic-delivery migration pending. This is not a production target or evidence about staging/production; verify the exact target before any migration.
 - No production database connection, migration, or seed operation was performed. Re-check every release target independently; never infer its schema state from the local database.
 - The repository does not include the portal frontend or a legacy-data source/import specification.
 - Authenticator-app TOTP MFA is implemented in code, covered by SQLite feature tests, and its migration is applied to the disposable local MySQL database. Enrollment, recovery, lockout, and session enforcement have not been verified in staging or production. Do not enable sensitive production workflows until the migration is reviewed and the complete flow passes in staging.

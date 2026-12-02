@@ -26,6 +26,7 @@ class RolePermissionSeeder extends Seeder
             'Certificates.Revoke',
             'Classes.Create',
             'Classes.Edit',
+            'Classes.Override',
             'Classes.View',
             'Courses.Archive',
             'Courses.Create',

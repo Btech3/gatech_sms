@@ -1,6 +1,6 @@
 # Endpoint inventory
 
-This inventory was checked against Laravel's registered route table and the route/controller implementation. The application currently registers 73 versioned API operations; the OpenAPI document contains the same 73 operations. The full route table contains 80 rows, including seven web, documentation, health, storage, or development-tool routes. These counts describe registered code, not successful execution against every environment. All 14 current migrations have been applied to the confirmed disposable local MySQL database; staging and production remain unverified. See the [live verification report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+This inventory was checked against Laravel's registered route table and the route/controller implementation. The application currently registers 109 versioned API route registrations; the full route table contains 116 rows, including seven web, documentation, health, storage, or development-tool routes. The OpenAPI route-path test confirms registered authentication and administration paths are present, but does not validate every HTTP method or schema. The academic-delivery migration remains pending in the last checked local MySQL database; staging and production remain unverified. See the [live verification report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 ## Versioned authentication API
 
@@ -100,6 +100,42 @@ System-setting keys have explicit validation and do not accept provider credenti
 | API-071 | MFA | `POST /api/v1/auth/mfa/verify` | Complete a returning user's MFA challenge | Session challenge required | Implemented; feature-tested |
 | API-072 | MFA | `POST /api/v1/auth/mfa/recovery` | Complete MFA with a one-time recovery code | Session challenge required | Implemented; feature-tested |
 | API-073 | Instructors | `POST /api/v1/admin/instructors` | Create an active instructor and optionally create an invited user account with the trusted Instructor role | Sanctum session; `Instructors.Create` | Implemented; SQLite feature-tested; MySQL schema migrated |
+| API-074 | Course categories | `GET /api/v1/admin/course-categories` | List course categories | Sanctum session; `Courses.View` | Implemented; selected SQLite feature-tested |
+| API-075 | Course categories | `POST /api/v1/admin/course-categories` | Create a course category | Sanctum session; `Courses.Create` | Implemented; selected SQLite feature-tested |
+| API-076 | Course categories | `PATCH /api/v1/admin/course-categories/{category}` | Rename a course category | Sanctum session; `Courses.Edit` | Implemented; selected SQLite feature-tested |
+| API-077 | Course categories | `DELETE /api/v1/admin/course-categories/{category}` | Delete an unused category | Sanctum session; `Courses.Edit` | Implemented |
+| API-078 | Courses | `GET /api/v1/admin/courses` | List courses | Sanctum session; `Courses.View` | Implemented; selected SQLite feature-tested |
+| API-079 | Courses | `POST /api/v1/admin/courses` | Create a draft course | Sanctum session; `Courses.Create` | Implemented; selected SQLite feature-tested |
+| API-080 | Courses | `GET /api/v1/admin/courses/{course}` | Read course detail | Sanctum session; `Courses.View` | Implemented |
+| API-081 | Courses | `PATCH /api/v1/admin/courses/{course}` | Update a draft course | Sanctum session; `Courses.Edit` | Implemented |
+| API-082 | Courses | `POST /api/v1/admin/courses/{course}/publish` | Publish a course | Sanctum session; `Courses.Edit` | Implemented; selected SQLite feature-tested |
+| API-083 | Courses | `POST /api/v1/admin/courses/{course}/archive` | Archive a course | Sanctum session; `Courses.Edit` | Implemented |
+| API-084 | Courses | `POST /api/v1/admin/courses/{course}/restore` | Restore an archived course | Sanctum session; `Courses.Edit` | Implemented |
+| API-085 | Course fees | `PUT /api/v1/admin/courses/{course}/fees` | Create a course fee version | Sanctum session; `Courses.ManageFees` | Implemented |
+| API-086 | Prerequisites | `PUT /api/v1/admin/courses/{course}/prerequisites` | Replace course prerequisite rules | Sanctum session; `Courses.Edit` | Implemented; circular dependency guard |
+| API-087 | Classes | `GET /api/v1/admin/classes` | List campus-scoped classes | Sanctum session; `Classes.View` | Implemented |
+| API-088 | Classes | `POST /api/v1/admin/classes` | Create a draft class | Sanctum session; `Classes.Create` | Implemented; selected SQLite feature-tested |
+| API-089 | Classes | `GET /api/v1/admin/classes/{academicClass}` | Read class detail and counts | Sanctum session; `Classes.View` | Implemented |
+| API-090 | Classes | `PATCH /api/v1/admin/classes/{academicClass}/capacity` | Change class capacity | Sanctum session; `Classes.Edit` | Implemented |
+| API-091 | Classes | `POST /api/v1/admin/classes/{academicClass}/publish` | Publish a draft class | Sanctum session; `Classes.Edit` | Implemented; selected SQLite feature-tested |
+| API-092 | Classes | `POST /api/v1/admin/classes/{academicClass}/close` | Close a completed class after attendance checks | Sanctum session; `Classes.Edit` | Implemented; selected SQLite feature-tested |
+| API-093 | Classes | `POST /api/v1/admin/classes/{academicClass}/instructors` | Assign an instructor | Sanctum session; `Classes.Edit` | Implemented |
+| API-094 | Classes | `GET /api/v1/admin/classes/{academicClass}/roster` | Read enrolled students in a class | Sanctum session; `Classes.View`; campus scope | Implemented; instructor class assignment enforced |
+| API-095 | Enrollment | `POST /api/v1/admin/class-enrollments` | Enroll a student with capacity/prerequisite checks | Sanctum session; `Enrollment.Create` | Implemented; selected SQLite feature-tested |
+| API-096 | Enrollment | `POST /api/v1/admin/class-enrollments/bulk` | Bulk class enrollment | Sanctum session; `Enrollment.Create` | Implemented |
+| API-097 | Enrollment | `POST /api/v1/admin/class-enrollments/{enrollment}/transfer` | Transfer a student between classes | Sanctum session; `Enrollment.Transfer`; `Invoices.Create` for a positive difference invoice | Implemented; positive differences require preview/confirmation; lower fees and unknown baselines require finance review; class-owned sessions are not reassigned |
+| API-098 | Enrollment | `POST /api/v1/admin/class-enrollments/{enrollment}/withdraw` | Withdraw a class enrollment | Sanctum session; `Enrollment.Withdraw` | Implemented; finance/waitlist prompts remain incomplete |
+| API-099 | Schedule | `GET /api/v1/admin/scheduled-sessions` | List campus-scoped scheduled sessions | Sanctum session; `Schedule.View` | Implemented |
+| API-100 | Schedule | `POST /api/v1/admin/scheduled-sessions` | Create a one-off session with room conflict checks | Sanctum session; `Schedule.Create` | Implemented; selected SQLite feature-tested |
+| API-101 | Schedule | `POST /api/v1/admin/scheduled-sessions/{session}/cancel` | Cancel a scheduled session with reason | Sanctum session; `Schedule.Cancel` | Implemented; cancellation blocked after attendance; make-up workflow incomplete |
+| API-102 | Schedule | `POST /api/v1/admin/scheduled-sessions/{session}/complete` | Complete a session and lock attendance | Sanctum session; `Schedule.Edit` | Implemented; selected SQLite feature-tested |
+| API-103 | Attendance | `POST /api/v1/admin/scheduled-sessions/{session}/attendance` | Mark and lock attendance for enrolled students | Sanctum session; `Attendance.Mark`; campus and instructor scope | Implemented; selected SQLite feature-tested |
+| API-104 | Attendance | `PATCH /api/v1/admin/scheduled-sessions/{session}/attendance/{record}` | Correct attendance with a reason | Sanctum session; `Attendance.Correct` | Implemented; selected SQLite feature-tested |
+| API-105 | Attendance | `GET /api/v1/admin/attendance/export` | Export filtered attendance CSV and audit access | Sanctum session; `Attendance.Export`; campus scope | Implemented; selected SQLite feature-tested |
+| API-106 | Invoices | `GET /api/v1/admin/invoices` | List campus-scoped invoices | Sanctum session; `Payments.View` | Implemented |
+| API-107 | Payments | `GET /api/v1/admin/payments` | List campus-scoped payments | Sanctum session; `Payments.View` | Implemented |
+| API-108 | Payments | `POST /api/v1/admin/payments` | Record payment and allocate to invoice(s) | Sanctum session; `Payments.Record` | Implemented; selected SQLite feature-tested |
+| API-109 | Dashboard | `GET /api/v1/admin/dashboard` | Read permission-aware real-data dashboard summaries | Sanctum session; `Dashboard.View` | Implemented; selected SQLite feature-tested |
 
 Protected administrator APIs reject public role assignment to the bootstrap role. Public registration remains unprivileged.
 
@@ -107,7 +143,7 @@ Protected administrator APIs reject public role assignment to the bootstrap role
 
 Laravel's registered route count is tracked separately from the versioned business endpoints. The following are web, framework, or tooling routes, not versioned business API operations:
 
-The current route table contains 80 entries: 73 versioned API operations and 7 web, framework, documentation, or development-tool routes.
+The current route table contains 116 entries: 109 versioned API registrations and 7 web, framework, documentation, or development-tool routes.
 
 | Route | Owner | Purpose / documentation status |
 |---|---|---|

@@ -20,6 +20,10 @@ class SystemSettingsCatalog
                 'group' => 'General',
                 'rules' => ['required', 'integer', 'between:0,10080'],
             ],
+            'enrollment.generate_invoice' => [
+                'group' => 'Payment',
+                'rules' => ['required', 'boolean'],
+            ],
             'admissions.new_application_sla_hours' => [
                 'group' => 'General',
                 'rules' => ['required', 'integer', 'between:1,720'],

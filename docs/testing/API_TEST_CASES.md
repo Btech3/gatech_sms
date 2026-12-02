@@ -2,7 +2,7 @@
 
 Use the same host, cookie jar, `Accept: application/json`, configured `Origin`, and CSRF setup described in the [Postman beginner guide](POSTMAN_BEGINNER_GUIDE.md). Examples use fictional `example.test` emails and local-only passwords.
 
-> **Coverage boundary:** This file does not yet contain every workbook test case. The suite currently tags 21 of the 48 expected ADN/XCT/ADM positive and negative IDs; no XCT IDs and only three ADM IDs are tagged. Instructor dependency tests additionally carry `TC-INS-001-P` and `TC-INS-001-N`. Do not mark unlisted workbook cases as passed. All 14 current migrations are applied to the confirmed disposable local MySQL database, but admissions and instructor HTTP workflows have not been verified against it. See the [project status report](PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+> **Coverage boundary:** This file does not yet contain every workbook test case. The suite currently tags 21 of the 48 expected ADN/XCT/ADM positive and negative IDs; no XCT IDs and only three ADM IDs are tagged. Instructor dependency tests additionally carry `TC-INS-001-P` and `TC-INS-001-N`. Do not mark unlisted workbook cases as passed. The latest MySQL status check showed 14 migrations applied and the academic-delivery migration pending. Admissions, instructor, and academic-delivery HTTP workflows have not been verified against MySQL. See the [project status report](PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 | ID | Endpoint and purpose | Prerequisite / request | Success | Useful failure test |
 |---|---|---|---|---|
@@ -33,12 +33,12 @@ Before using these endpoints, an operator must run the CLI bootstrap command for
 |---|---|---|---|---|
 | TC-ADN-002-P | `POST /api/v1/admin/roles/{role}/clone` — clone Registrar | Sign in as bootstrapped System Administrator. Clone the `Registrar / Admissions Officer` role with `{"name":"Senior Registrar"}`. | `201`; the new custom role has the same permission keys. | Try a duplicate role name; expect `422`. |
 | TC-ADN-002-N | `DELETE /api/v1/admin/roles/{role}` — protect a role in use | Assign the role to at least one user, then send DELETE. | Not a success case: expect `409` and a message containing the assigned-user count; role remains. | Try deleting an unassigned built-in role; expect `409`. |
-| TC-ADN-003-P | `PUT /api/v1/admin/roles/{role}/permissions` — remove `Payments.Record` | As System Administrator, replace Finance Officer permissions with its current list excluding `Payments.Record`. | `200`; matrix reports `Payments.Record` as `granted: false`. Requests to a route protected by that permission return `403`. | Try to grant a permission the actor does not hold; expect `403` and an audit event. There is not yet a production payments route; the feature test exercises the middleware on a test-only route. |
+| TC-ADN-003-P | `PUT /api/v1/admin/roles/{role}/permissions` — remove `Payments.Record` | As System Administrator, replace Finance Officer permissions with its current list excluding `Payments.Record`. | `200`; matrix reports `Payments.Record` as `granted: false`. Requests to `POST /api/v1/admin/payments` then return `403`. | Try to grant a permission the actor does not hold; expect `403` and an audit event. The payment route exists, but authenticated Swagger/MySQL execution has not been verified. |
 | TC-ADN-003-N | `PUT /api/v1/admin/roles/{role}/permissions` — prevent privilege escalation | Sign in as `Registrar / Admissions Officer` and attempt to update Finance Officer permissions. | `403`; matrix is unchanged and the denied attempt is recorded in `audit_logs`. | As a limited permission manager, try granting a permission not held by the actor; expect `403` and an audit event. |
 
 ## Admissions workflow (SQLite feature tests; MySQL workflow not yet verified)
 
-Run these steps only against an approved local development database where the admissions migrations have been safely applied and a dedicated account has the required admissions permissions. Keep the same authenticated session and CSRF header. Prepare an open intake with available capacity first; the API does not include course-management endpoints, so use an existing course/intake configuration where required.
+Run these steps only against an approved local development database where the admissions migrations have been safely applied and a dedicated account has the required admissions permissions. Keep the same authenticated session and CSRF header. Prepare an open intake with available capacity first; course, campus, and intake administration routes are available, but you must use real records created in the same environment.
 
 1. **Create and submit an application:** `POST /api/v1/admin/applications` with:
 
@@ -91,6 +91,17 @@ Example request:
 ```
 
 The endpoint has focused SQLite feature tests for account creation, duplicate addresses, permission denial, ignored privileged role input, and creating an instructor without a user account. Its migration has been applied to local MySQL, but live HTTP behavior and invitation delivery have not been verified.
+
+## Class transfer fee handling (SQLite feature tests; MySQL workflow not yet verified)
+
+1. Prepare an enrolled student with an issued source invoice and an open target class with a configured fee in the same currency.
+2. Send `POST /api/v1/admin/class-enrollments/{enrollment}/transfer` with `target_class_id` and `reason`. If the target fee is higher, expect `409` with `data.fee_difference` and no enrollment or invoice changes.
+3. If the preview remains current, retry with `"confirm_fee_difference": true` and `"expected_fee_difference"` exactly matching the preview. The caller must also have `Invoices.Create`. Expect `200`, a new target enrollment, and an invoice for only the positive difference.
+4. If the fee changed after preview, the retry returns a fresh `409`; review and confirm the new amount. A caller without `Invoices.Create` receives `403` and no records are changed.
+5. A lower fee, mixed currencies, or missing fee baseline returns `409` for manual finance review. No credit, refund, transfer, or invoice is created.
+6. Future sessions remain associated with their classes. Transferring creates the student's enrollment in the target class, making that class's schedule applicable to them; it does not move shared source-class sessions.
+
+The targeted tests carry `TC-CLS-008-P` and `TC-CLS-008-N`. These are SQLite results only; the MySQL migration is pending and this workflow has not been tested through authenticated Swagger.
 
 ## Uploading a profile photo
 

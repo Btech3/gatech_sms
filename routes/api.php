@@ -1,24 +1,24 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Admin\AcademicClassController;
 use App\Http\Controllers\Api\V1\Admin\AcademicHolidayController;
 use App\Http\Controllers\Api\V1\Admin\AcademicSessionController;
 use App\Http\Controllers\Api\V1\Admin\AcademyProfileController;
 use App\Http\Controllers\Api\V1\Admin\ApplicationController;
+use App\Http\Controllers\Api\V1\Admin\AttendanceController;
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\CampusController;
+use App\Http\Controllers\Api\V1\Admin\ClassEnrollmentController;
+use App\Http\Controllers\Api\V1\Admin\CourseController;
+use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\DepartmentController;
+use App\Http\Controllers\Api\V1\Admin\FinanceController;
 use App\Http\Controllers\Api\V1\Admin\InstructorController;
 use App\Http\Controllers\Api\V1\Admin\IntakeController;
-use App\Http\Controllers\Api\V1\Admin\CourseController;
-use App\Http\Controllers\Api\V1\Admin\AcademicClassController;
-use App\Http\Controllers\Api\V1\Admin\ClassEnrollmentController;
-use App\Http\Controllers\Api\V1\Admin\ScheduleController;
-use App\Http\Controllers\Api\V1\Admin\AttendanceController;
-use App\Http\Controllers\Api\V1\Admin\FinanceController;
-use App\Http\Controllers\Api\V1\Admin\DashboardController;
 use App\Http\Controllers\Api\V1\Admin\PermissionController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RoomController;
+use App\Http\Controllers\Api\V1\Admin\ScheduleController;
 use App\Http\Controllers\Api\V1\Admin\SystemSettingController;
 use App\Http\Controllers\Api\V1\Admin\UserController;
 use App\Http\Controllers\Api\V1\Auth\AuthenticatedSessionController;
@@ -181,6 +181,12 @@ Route::prefix('v1/admin')
         Route::put('/courses/{course}/fees', [CourseController::class, 'fees'])
             ->middleware('permission:Courses.ManageFees')
             ->name('courses.fees');
+        Route::put('/courses/{course}/prerequisites', [CourseController::class, 'prerequisites'])
+            ->middleware('permission:Courses.Edit')
+            ->name('courses.prerequisites');
+        Route::post('/courses/{course}/restore', [CourseController::class, 'restore'])
+            ->middleware('permission:Courses.Edit')
+            ->name('courses.restore');
 
         Route::get('/classes', [AcademicClassController::class, 'index'])
             ->middleware('permission:Classes.View')
@@ -229,6 +235,9 @@ Route::prefix('v1/admin')
         Route::post('/scheduled-sessions/{session}/cancel', [ScheduleController::class, 'cancel'])
             ->middleware('permission:Schedule.Cancel')
             ->name('scheduled-sessions.cancel');
+        Route::post('/scheduled-sessions/{session}/complete', [ScheduleController::class, 'complete'])
+            ->middleware('permission:Schedule.Edit')
+            ->name('scheduled-sessions.complete');
 
         Route::post('/scheduled-sessions/{session}/attendance', [AttendanceController::class, 'store'])
             ->middleware('permission:Attendance.Mark')

@@ -9,9 +9,9 @@ use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Illuminate\Support\Facades\DB;
 
 class CourseController extends Controller
 {
@@ -57,9 +57,10 @@ class CourseController extends Controller
     {
         $count = $category->courses()->count();
         if ($count > 0) {
-            throw ValidationException::withMessages([
-                'category' => ["This category is used by {$count} course(s). Reassign them before deleting the category."],
-            ]);
+            return response()->json([
+                'message' => "This category is used by {$count} course(s). Reassign them before deleting the category.",
+                'usage' => ['courses' => $count],
+            ], 409);
         }
 
         DB::transaction(function () use ($category, $request, $auditLogger): void {
@@ -102,7 +103,7 @@ class CourseController extends Controller
             'code' => ['required', 'string', 'max:40', 'unique:courses,code'],
             'name' => ['required', 'string', 'max:180'],
             'description' => ['nullable', 'string', 'max:5000'],
-            'duration_months' => ['required', 'integer', 'min:1'],
+            'duration_value' => ['required', 'integer', 'min:1'],
             'duration_unit' => ['required', 'string', 'in:weeks,months,contact_hours'],
             'delivery_mode' => ['required', 'string', 'in:onsite,online,hybrid'],
             'default_capacity' => ['required', 'integer', 'min:1'],
@@ -139,7 +140,8 @@ class CourseController extends Controller
             'code' => ['prohibited'],
             'name' => ['sometimes', 'string', 'max:180'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
-            'duration_months' => ['sometimes', 'integer', 'min:1'],
+            'duration_months' => ['prohibited'],
+            'duration_value' => ['sometimes', 'integer', 'min:1'],
             'duration_unit' => ['sometimes', 'string', 'in:weeks,months,contact_hours'],
             'delivery_mode' => ['sometimes', 'string', 'in:onsite,online,hybrid'],
             'default_capacity' => ['sometimes', 'integer', 'min:1'],
@@ -156,11 +158,19 @@ class CourseController extends Controller
         }
 
         unset($validated['confirm_impact']);
-        $before = $course->only(['category_id', 'name', 'description', 'duration_months', 'duration_unit', 'delivery_mode', 'default_capacity']);
+        $before = $course->only(['category_id', 'name', 'description', 'duration_months', 'duration_unit', 'duration_value', 'delivery_mode', 'default_capacity']);
         DB::transaction(function () use ($course, $validated, $before, $request, $auditLogger): void {
             $course->update($validated);
-            $course->increment('version');
-            $auditLogger->record($this->actor($request), 'Courses', 'updated', 'course', $course->id, beforeValues: $before, afterValues: $course->refresh()->only(['category_id', 'name', 'description', 'duration_months', 'duration_unit', 'delivery_mode', 'default_capacity', 'version']), request: $request);
+            $course->version++;
+            $course->save();
+            $after = $course->refresh()->only(['category_id', 'name', 'description', 'duration_months', 'duration_unit', 'duration_value', 'delivery_mode', 'default_capacity', 'version']);
+            $course->versions()->create([
+                'version' => $course->version,
+                'changed_by' => $this->actor($request)->id,
+                'before_values' => $before,
+                'after_values' => $after,
+            ]);
+            $auditLogger->record($this->actor($request), 'Courses', 'updated', 'course', $course->id, beforeValues: $before, afterValues: $after, request: $request);
         });
 
         return response()->json(['data' => $course->refresh()->load('category')]);
@@ -182,6 +192,9 @@ class CourseController extends Controller
 
     public function archive(Request $request, Course $course, AuditLogger $auditLogger): JsonResponse
     {
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
         $blockers = [
             'active_or_upcoming_classes' => $course->classes()->whereIn('status', ['upcoming', 'active'])->count(),
             'open_applications' => $course->intakes()->whereHas('applications', fn ($query) => $query->whereIn('status', ['draft', 'submitted', 'under_review', 'info_requested']))->count(),
@@ -193,9 +206,9 @@ class CourseController extends Controller
             ], 409);
         }
 
-        DB::transaction(function () use ($course, $request, $auditLogger): void {
+        DB::transaction(function () use ($course, $request, $auditLogger, $validated): void {
             $course->forceFill(['status' => 'archived', 'is_active' => false])->save();
-            $auditLogger->record($this->actor($request), 'Courses', 'archived', 'course', $course->id, afterValues: ['status' => 'archived'], request: $request);
+            $auditLogger->record($this->actor($request), 'Courses', 'archived', 'course', $course->id, afterValues: ['status' => 'archived', 'reason' => $validated['reason']], request: $request);
         });
 
         return response()->json(['data' => $course->refresh()]);
@@ -214,6 +227,7 @@ class CourseController extends Controller
 
         $total = collect($validated['components'])->sum(fn (array $component): float => (float) $component['amount']);
         $version = DB::transaction(function () use ($validated, $total, $course, $request, $auditLogger): array {
+            $course = Course::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
             $existing = DB::table('course_fee_versions')
                 ->where('course_id', $course->id)
                 ->where('intake_id', $validated['intake_id'] ?? null)
@@ -245,6 +259,79 @@ class CourseController extends Controller
         });
 
         return response()->json(['data' => $version], 201);
+    }
+
+    public function prerequisites(Request $request, Course $course, AuditLogger $auditLogger): JsonResponse
+    {
+        $validated = $request->validate([
+            'prerequisites' => ['required', 'array'],
+            'prerequisites.*.course_id' => ['nullable', 'integer', 'exists:courses,id'],
+            'prerequisites.*.qualification' => ['nullable', 'string', 'max:180'],
+            'prerequisites.*.severity' => ['required', 'string', 'in:hard,soft'],
+        ]);
+
+        foreach ($validated['prerequisites'] as $prerequisite) {
+            if (($prerequisite['course_id'] ?? null) === $course->id) {
+                throw ValidationException::withMessages(['prerequisites' => ['A course cannot require itself.']]);
+            }
+        }
+
+        DB::transaction(function () use ($validated, $course, $request, $auditLogger): void {
+            $course->prerequisites()->delete();
+            foreach ($validated['prerequisites'] as $prerequisite) {
+                $prerequisiteCourseId = $prerequisite['course_id'] ?? null;
+                if ($prerequisiteCourseId !== null && $this->createsCourseCycle($course->id, $prerequisiteCourseId)) {
+                    throw ValidationException::withMessages(['prerequisites' => ['The prerequisite would create a circular course dependency.']]);
+                }
+                $course->prerequisites()->create([
+                    'prerequisite_course_id' => $prerequisiteCourseId,
+                    'qualification' => $prerequisite['qualification'] ?? null,
+                    'severity' => $prerequisite['severity'],
+                ]);
+            }
+            $auditLogger->record($this->actor($request), 'Courses', 'prerequisites_updated', 'course', $course->id, afterValues: $validated['prerequisites'], request: $request);
+        });
+
+        return response()->json(['data' => $course->prerequisites]);
+    }
+
+    public function restore(Request $request, Course $course, AuditLogger $auditLogger): JsonResponse
+    {
+        abort_unless($course->status === 'archived', 409, 'Only archived courses can be restored.');
+        DB::transaction(function () use ($course, $request, $auditLogger): void {
+            $course->forceFill(['status' => 'active', 'is_active' => true])->save();
+            $auditLogger->record($this->actor($request), 'Courses', 'restored', 'course', $course->id, afterValues: ['status' => 'active'], request: $request);
+        });
+
+        return response()->json(['data' => $course->refresh()]);
+    }
+
+    private function createsCourseCycle(int $courseId, int $prerequisiteCourseId): bool
+    {
+        $visited = [];
+        $stack = [$prerequisiteCourseId];
+
+        while ($stack !== []) {
+            $current = array_pop($stack);
+            if ($current === $courseId) {
+                return true;
+            }
+            if (isset($visited[$current])) {
+                continue;
+            }
+            $visited[$current] = true;
+            $dependencies = DB::table('course_prerequisites')
+                ->where('course_id', $current)
+                ->whereNotNull('prerequisite_course_id')
+                ->pluck('prerequisite_course_id')
+                ->map(fn ($id): int => (int) $id)
+                ->all();
+            if ($dependencies !== []) {
+                array_push($stack, ...$dependencies);
+            }
+        }
+
+        return false;
     }
 
     private function actor(Request $request): User

@@ -3,18 +3,28 @@
 namespace Tests\Feature\Api\V1\Admin;
 
 use App\Models\AcademicClass;
+use App\Models\AcademicSession;
 use App\Models\Applicant;
+use App\Models\AttendanceRecord;
 use App\Models\Campus;
+use App\Models\ClassEnrollment;
 use App\Models\Course;
 use App\Models\CourseCategory;
+use App\Models\Enrollment;
+use App\Models\Instructor;
 use App\Models\Intake;
+use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\Room;
+use App\Models\ScheduledSession;
 use App\Models\Student;
+use App\Models\SystemSetting;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
@@ -40,7 +50,7 @@ class AcademicDeliveryTest extends TestCase
                 'code' => 'DA-101',
                 'name' => 'Data Analytics',
                 'description' => 'Introductory data analytics',
-                'duration_months' => 3,
+                'duration_value' => 12,
                 'duration_unit' => 'months',
                 'delivery_mode' => 'onsite',
                 'default_capacity' => 25,
@@ -59,7 +69,7 @@ class AcademicDeliveryTest extends TestCase
                 'category_id' => $category['id'],
                 'code' => 'DA-101',
                 'name' => 'Duplicate',
-                'duration_months' => 3,
+                'duration_value' => 12,
                 'duration_unit' => 'months',
                 'delivery_mode' => 'onsite',
                 'default_capacity' => 25,
@@ -111,6 +121,14 @@ class AcademicDeliveryTest extends TestCase
 
         $studentOne = $this->studentForCampus($campus);
         $studentTwo = $this->studentForCampus($campus);
+        foreach ([$studentOne, $studentTwo] as $student) {
+            Enrollment::query()->create([
+                'student_id' => $student->id,
+                'course_id' => $course->id,
+                'intake_id' => $intake->id,
+                'status' => 'active',
+            ]);
+        }
 
         $this->actingAs($administrator, 'web')
             ->postJson('/api/v1/admin/class-enrollments', [
@@ -142,9 +160,18 @@ class AcademicDeliveryTest extends TestCase
         ]);
     }
 
-    #[Group('TC-SCH-001-P')]
+    #[Group('TC-SCH-002-P')]
+    #[Group('TC-SCH-002-N')]
     #[Group('TC-ATT-001-P')]
-    #[Group('TC-PAY-001-P')]
+    #[Group('TC-ATT-001-N')]
+    #[Group('TC-ATT-003-P')]
+    #[Group('TC-ATT-003-N')]
+    #[Group('TC-SCH-004-N')]
+    #[Group('TC-SCH-004-N')]
+    #[Group('TC-CLS-010-P')]
+    #[Group('TC-CLS-010-N')]
+    #[Group('TC-PAY-004-P')]
+    #[Group('TC-PAY-004-N')]
     #[Group('DSH-001-P')]
     public function test_schedule_attendance_payment_and_dashboard_return_real_records(): void
     {
@@ -163,50 +190,270 @@ class AcademicDeliveryTest extends TestCase
             'code' => 'SCH-TEST-A',
             'name' => 'Schedule Test',
             'delivery_mode' => 'onsite',
-            'starts_on' => '2027-01-05',
-            'ends_on' => '2027-01-30',
+            'starts_on' => now()->subDay()->toDateString(),
+            'ends_on' => now()->addDay()->toDateString(),
             'capacity' => 20,
             'status' => 'active',
         ]);
+        $academicSession = AcademicSession::factory()->create([
+            'starts_on' => '2027-01-01',
+            'ends_on' => '2027-12-31',
+            'is_current' => true,
+        ]);
+        $intake->update(['academic_session_id' => $academicSession->id]);
         $student = $this->studentForCampus($campus);
+        Enrollment::query()->create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'status' => 'active',
+        ]);
+        ClassEnrollment::query()->create([
+            'class_id' => $academicClass->id,
+            'student_id' => $student->id,
+            'status' => 'enrolled',
+        ]);
 
+        $sessionStartsAt = now()->subHours(2);
+        $sessionEndsAt = now()->subHour();
         $sessionResponse = $this->actingAs($administrator, 'web')
             ->postJson('/api/v1/admin/scheduled-sessions', [
                 'class_id' => $academicClass->id,
                 'room_id' => $room->id,
                 'title' => 'Lesson One',
-                'starts_at' => '2027-01-05 09:00:00',
-                'ends_at' => '2027-01-05 10:00:00',
+                'starts_at' => $sessionStartsAt->toDateTimeString(),
+                'ends_at' => $sessionEndsAt->toDateTimeString(),
             ])
             ->assertCreated();
+
+        $sessionId = $sessionResponse->json('data.id');
+        $futureSessionResponse = $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/scheduled-sessions', [
+                'class_id' => $academicClass->id,
+                'room_id' => $room->id,
+                'title' => 'Future Lesson',
+                'starts_at' => now()->addHour()->toDateTimeString(),
+                'ends_at' => now()->addHours(2)->toDateTimeString(),
+            ])
+            ->assertCreated();
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/scheduled-sessions/'.$futureSessionResponse->json('data.id').'/attendance', [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'present'],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['session']);
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/scheduled-sessions/'.$futureSessionResponse->json('data.id').'/cancel', [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['reason']);
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/scheduled-sessions/'.$futureSessionResponse->json('data.id').'/cancel', [
+                'reason' => 'Room unavailable.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'cancelled');
+
+        DB::table('system_settings')->insert([
+            'key' => 'attendance.marking_window_minutes',
+            'group' => 'General',
+            'value' => json_encode(1),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$sessionId}/attendance", [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'present'],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['session']);
+        SystemSetting::query()->where('key', 'attendance.marking_window_minutes')->delete();
+
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/scheduled-sessions', [
+                'class_id' => $academicClass->id,
+                'room_id' => $room->id,
+                'title' => 'Overlapping Lesson',
+                'starts_at' => $sessionStartsAt->copy()->addMinutes(30)->toDateTimeString(),
+                'ends_at' => $sessionEndsAt->copy()->addMinutes(30)->toDateTimeString(),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['starts_at']);
+
+        $notEnrolledStudent = $this->studentForCampus($campus);
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$sessionId}/attendance", [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'present'],
+                    ['student_id' => $notEnrolledStudent->id, 'status' => 'present'],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['records']);
+
+        $this->assertDatabaseMissing('attendance_records', [
+            'scheduled_session_id' => $sessionId,
+            'student_id' => $student->id,
+        ]);
 
         $this->actingAs($administrator, 'web')
             ->postJson('/api/v1/admin/scheduled-sessions/'.$sessionResponse->json('data.id').'/attendance', [
                 'records' => [
                     ['student_id' => $student->id, 'status' => 'present'],
                 ],
-                'lock' => false,
             ])
             ->assertOk();
+
+        $attendance = AttendanceRecord::query()
+            ->where('scheduled_session_id', $sessionId)
+            ->where('student_id', $student->id)
+            ->firstOrFail();
+        $this->assertNotNull($attendance->locked_at);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$sessionId}/attendance", [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'absent'],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['records']);
+
+        $this->actingAs($administrator, 'web')
+            ->patchJson("/api/v1/admin/scheduled-sessions/{$sessionId}/attendance/{$attendance->id}", [
+                'status' => 'absent',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['reason']);
+
+        $this->actingAs($administrator, 'web')
+            ->patchJson("/api/v1/admin/scheduled-sessions/{$sessionId}/attendance/{$attendance->id}", [
+                'status' => 'late',
+                'reason' => 'Instructor submitted a correction.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'late');
+
+        $this->assertDatabaseHas('attendance_records', [
+            'id' => $attendance->id,
+            'status' => 'late',
+            'reason' => 'Instructor submitted a correction.',
+        ]);
+        $this->actingAs($administrator, 'web')
+            ->get("/api/v1/admin/attendance/export?class_id={$academicClass->id}&session_id={$sessionId}")
+            ->assertOk()
+            ->assertHeader('content-disposition', 'attachment; filename=attendance.csv');
+        $this->assertDatabaseHas('audit_logs', [
+            'module' => 'Attendance',
+            'action' => 'exported',
+            'entity_type' => 'attendance_export',
+        ]);
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$sessionId}/cancel", [
+                'reason' => 'Incorrect session.',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['session']);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/classes/{$academicClass->id}/close")
+            ->assertUnprocessable();
+
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$sessionId}/complete")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed');
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/classes/{$academicClass->id}/close")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'completed');
 
         $administrator->roles()->first()->permissions()->syncWithoutDetaching(
             Permission::query()->where('name', 'Payments.Record')->firstOrFail()->id,
         );
+        $invoice = Invoice::query()->create([
+            'invoice_number' => 'INV-TEST-001',
+            'student_id' => $student->id,
+            'class_id' => $academicClass->id,
+            'currency' => 'USD',
+            'total_amount' => 100,
+            'paid_amount' => 0,
+            'status' => 'issued',
+            'issued_at' => now(),
+        ]);
         $paymentResponse = $this->actingAs($administrator, 'web')
             ->postJson('/api/v1/admin/payments', [
                 'student_id' => $student->id,
-                'amount' => 100,
+                'amount' => 40,
+                'currency' => 'USD',
+                'method' => 'bank_transfer',
+                'payment_date' => now()->toDateString(),
+                'invoice_id' => $invoice->id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['reference']);
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/payments', [
+                'student_id' => $student->id,
+                'amount' => 40,
                 'currency' => 'USD',
                 'method' => 'cash',
-                'reference' => 'TEST-001',
+                'payment_date' => now()->addDay()->toDateString(),
+                'invoice_id' => $invoice->id,
             ])
-            ->assertCreated();
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['payment_date']);
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/payments', [
+                'student_id' => $student->id,
+                'amount' => 101,
+                'currency' => 'USD',
+                'method' => 'cash',
+                'payment_date' => now()->toDateString(),
+                'invoice_id' => $invoice->id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['amount']);
+        $this->assertDatabaseCount('payments', 0);
+
+        $paymentResponse = $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/payments', [
+                'student_id' => $student->id,
+                'amount' => 40,
+                'currency' => 'usd',
+                'method' => 'Bank Transfer',
+                'reference' => 'TEST-001',
+                'payment_date' => now()->toDateString(),
+                'invoice_id' => $invoice->id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.method', 'bank_transfer');
 
         $this->assertDatabaseHas('payments', [
             'id' => $paymentResponse->json('data.id'),
             'student_id' => $student->id,
             'status' => 'completed',
         ]);
+        $this->assertDatabaseHas('invoices', [
+            'id' => $invoice->id,
+            'paid_amount' => 40,
+            'status' => 'partial',
+        ]);
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/payments', [
+                'student_id' => $student->id,
+                'amount' => 10,
+                'currency' => 'USD',
+                'method' => 'bank_transfer',
+                'reference' => 'TEST-001',
+                'payment_date' => now()->toDateString(),
+                'invoice_id' => $invoice->id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('warnings.0', 'A payment with this student, method, and reference already exists.');
 
         $this->actingAs($administrator, 'web')
             ->getJson('/api/v1/admin/dashboard')
@@ -217,10 +464,433 @@ class AcademicDeliveryTest extends TestCase
                     'today',
                     'attendance',
                     'recent_admissions',
-                    'payments',
                     'quick_actions',
                 ],
+            ])
+            ->assertJsonMissingPath('data.payments');
+
+    }
+
+    #[Group('DSH-005-P')]
+    public function test_finance_dashboard_returns_only_data_in_the_users_campus_scope(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $course = Course::factory()->create();
+        $academicSession = AcademicSession::factory()->create([
+            'starts_on' => '2027-01-01',
+            'ends_on' => '2027-12-31',
+            'is_current' => true,
+        ]);
+        $intake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $course->id,
+            'academic_session_id' => $academicSession->id,
+        ]);
+        $student = $this->studentForCampus($campus);
+        Enrollment::query()->create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'status' => 'active',
+        ]);
+        Invoice::query()->create([
+            'invoice_number' => 'INV-DASHBOARD-001',
+            'student_id' => $student->id,
+            'currency' => 'USD',
+            'total_amount' => 100,
+            'paid_amount' => 0,
+            'status' => 'issued',
+            'issued_at' => now(),
+        ]);
+        Payment::query()->create([
+            'receipt_number' => 'RCT-DASHBOARD-001',
+            'student_id' => $student->id,
+            'amount' => 100,
+            'unallocated_amount' => 100,
+            'currency' => 'USD',
+            'method' => 'cash',
+            'status' => 'completed',
+            'received_at' => now(),
+        ]);
+        $financeOfficer = $this->userWithRole('Finance Officer');
+        $financeOfficer->campuses()->attach($campus->id, ['is_primary' => true]);
+        $this->assertTrue($financeOfficer->hasPermission('Payments.View'));
+        $this->assertSame(
+            1,
+            Payment::query()
+                ->whereHas('student', fn ($query) => $query->where('campus_id', $campus->id))
+                ->whereHas('student.enrollments.intake', fn ($query) => $query->where('academic_session_id', $academicSession->id))
+                ->count(),
+        );
+
+        $dashboard = $this->actingAs($financeOfficer, 'web')->getJson('/api/v1/admin/dashboard');
+        $dashboard->assertOk()
+            ->assertJsonPath('data.payments.received_total', 100)
+            ->assertJsonPath('data.payments.outstanding_total', 100)
+            ->assertJsonMissingPath('data.recent_admissions');
+    }
+
+    public function test_class_transfer_and_withdrawal_keep_separate_enrollment_history(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $campus = Campus::factory()->create();
+        $room = Room::factory()->create(['campus_id' => $campus->id]);
+        $category = CourseCategory::factory()->create();
+        $course = Course::factory()->create(['category_id' => $category->id, 'status' => 'active', 'is_active' => true]);
+        $intake = Intake::factory()->create(['campus_id' => $campus->id, 'course_id' => $course->id]);
+        $sourceClass = $this->classForCourse($campus, $room, $course, $intake, 'TRANSFER-SOURCE');
+        $targetClass = $this->classForCourse($campus, $room, $course, $intake, 'TRANSFER-TARGET');
+        $student = $this->studentForCampus($campus);
+        Enrollment::query()->create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'status' => 'active',
+        ]);
+        $sourceEnrollment = ClassEnrollment::query()->create([
+            'class_id' => $sourceClass->id,
+            'student_id' => $student->id,
+            'status' => 'enrolled',
+        ]);
+
+        $transfer = $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$sourceEnrollment->id}/transfer", [
+                'target_class_id' => $targetClass->id,
+                'reason' => 'Schedule change requested.',
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('class_enrollments', [
+            'id' => $sourceEnrollment->id,
+            'status' => 'transferred',
+        ]);
+        $this->assertDatabaseHas('class_enrollments', [
+            'id' => $transfer->json('data.id'),
+            'class_id' => $targetClass->id,
+            'status' => 'enrolled',
+        ]);
+        $this->assertDatabaseHas('class_enrollment_history', [
+            'class_enrollment_id' => $sourceEnrollment->id,
+            'action' => 'transferred',
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$transfer->json('data.id')}/withdraw", [
+                'reason' => 'personal',
+                'effective_on' => now()->toDateString(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'withdrawn');
+        $this->assertDatabaseHas('class_enrollment_history', [
+            'class_enrollment_id' => $transfer->json('data.id'),
+            'action' => 'withdrawn',
+        ]);
+    }
+
+    #[Group('TC-CLS-008-P')]
+    public function test_class_transfer_previews_positive_fee_difference_and_invoices_only_after_current_confirmation(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $administrator->roles()->firstOrFail()->permissions()->syncWithoutDetaching(
+            Permission::query()->where('name', 'Invoices.Create')->firstOrFail()->id,
+        );
+        SystemSetting::query()->updateOrCreate(
+            ['key' => 'enrollment.generate_invoice'],
+            ['group' => 'Enrollment', 'value' => true],
+        );
+
+        $campus = Campus::factory()->create();
+        $room = Room::factory()->create(['campus_id' => $campus->id]);
+        $category = CourseCategory::factory()->create();
+        $sourceCourse = Course::factory()->create([
+            'category_id' => $category->id,
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $targetCourse = Course::factory()->create([
+            'category_id' => $category->id,
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $sourceIntake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $sourceCourse->id,
+        ]);
+        $targetIntake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $targetCourse->id,
+        ]);
+        $sourceClass = $this->classForCourse($campus, $room, $sourceCourse, $sourceIntake, 'FEE-TRANSFER-SOURCE');
+        $targetClass = $this->classForCourse($campus, $room, $targetCourse, $targetIntake, 'FEE-TRANSFER-TARGET');
+        $student = $this->studentForCampus($campus);
+        foreach ([[$sourceCourse, $sourceIntake], [$targetCourse, $targetIntake]] as [$course, $intake]) {
+            Enrollment::query()->create([
+                'student_id' => $student->id,
+                'course_id' => $course->id,
+                'intake_id' => $intake->id,
+                'status' => 'active',
             ]);
+        }
+        $sourceEnrollment = ClassEnrollment::query()->create([
+            'class_id' => $sourceClass->id,
+            'student_id' => $student->id,
+            'status' => 'enrolled',
+        ]);
+        Invoice::query()->create([
+            'invoice_number' => 'INV-FEE-TRANSFER-SOURCE',
+            'student_id' => $student->id,
+            'class_enrollment_id' => $sourceEnrollment->id,
+            'class_id' => $sourceClass->id,
+            'currency' => 'USD',
+            'total_amount' => 100,
+            'paid_amount' => 0,
+            'status' => 'issued',
+            'issued_at' => now(),
+        ]);
+        $this->createFeeVersion($targetCourse, $targetIntake, 150, 1, $administrator);
+        $sourceSession = ScheduledSession::query()->create([
+            'class_id' => $sourceClass->id,
+            'room_id' => $room->id,
+            'title' => 'Source class session',
+            'starts_at' => now()->addDays(2),
+            'ends_at' => now()->addDays(2)->addHour(),
+            'status' => 'scheduled',
+        ]);
+        $targetSession = ScheduledSession::query()->create([
+            'class_id' => $targetClass->id,
+            'room_id' => $room->id,
+            'title' => 'Target class session',
+            'starts_at' => now()->addDays(3),
+            'ends_at' => now()->addDays(3)->addHour(),
+            'status' => 'scheduled',
+        ]);
+
+        $preview = $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$sourceEnrollment->id}/transfer", [
+                'target_class_id' => $targetClass->id,
+                'reason' => 'Course change approved.',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('data.fee_difference', '50.00');
+
+        $this->assertDatabaseCount('class_enrollments', 1);
+        $this->assertDatabaseCount('invoices', 1);
+
+        $invoicePermission = Permission::query()->where('name', 'Invoices.Create')->firstOrFail();
+        $administrator->roles()->firstOrFail()->permissions()->detach($invoicePermission->id);
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$sourceEnrollment->id}/transfer", [
+                'target_class_id' => $targetClass->id,
+                'reason' => 'Course change approved.',
+                'confirm_fee_difference' => true,
+                'expected_fee_difference' => '50.00',
+            ])
+            ->assertForbidden();
+        $this->assertDatabaseCount('class_enrollments', 1);
+        $this->assertDatabaseCount('invoices', 1);
+        $administrator->roles()->firstOrFail()->permissions()->attach($invoicePermission->id);
+
+        $this->createFeeVersion($targetCourse, $targetIntake, 160, 2, $administrator);
+        $staleConfirmation = $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$sourceEnrollment->id}/transfer", [
+                'target_class_id' => $targetClass->id,
+                'reason' => 'Course change approved.',
+                'confirm_fee_difference' => true,
+                'expected_fee_difference' => $preview->json('data.fee_difference'),
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('data.fee_difference', '60.00');
+        $this->assertDatabaseCount('class_enrollments', 1);
+
+        $transfer = $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$sourceEnrollment->id}/transfer", [
+                'target_class_id' => $targetClass->id,
+                'reason' => 'Course change approved.',
+                'confirm_fee_difference' => true,
+                'expected_fee_difference' => $staleConfirmation->json('data.fee_difference'),
+            ])
+            ->assertOk()
+            ->assertJsonPath('invoice.total_amount', '60.00')
+            ->assertJsonPath('schedule.future_target_sessions', 1);
+
+        $targetEnrollmentId = $transfer->json('data.id');
+        $this->assertDatabaseHas('invoices', [
+            'class_enrollment_id' => $targetEnrollmentId,
+            'class_id' => $targetClass->id,
+            'total_amount' => 60,
+            'fee_version_id' => DB::table('course_fee_versions')
+                ->where('course_id', $targetCourse->id)
+                ->where('intake_id', $targetIntake->id)
+                ->where('version', 2)
+                ->value('id'),
+        ]);
+        $this->assertDatabaseHas('invoice_lines', [
+            'invoice_id' => $transfer->json('invoice.id'),
+            'description' => 'Class transfer fee difference',
+            'amount' => 60,
+        ]);
+        $this->assertDatabaseHas('scheduled_sessions', [
+            'id' => $sourceSession->id,
+            'class_id' => $sourceClass->id,
+        ]);
+        $this->assertDatabaseHas('scheduled_sessions', [
+            'id' => $targetSession->id,
+            'class_id' => $targetClass->id,
+        ]);
+    }
+
+    #[Group('TC-CLS-008-N')]
+    public function test_class_transfer_blocks_negative_fee_difference_until_finance_review(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        SystemSetting::query()->updateOrCreate(
+            ['key' => 'enrollment.generate_invoice'],
+            ['group' => 'Enrollment', 'value' => true],
+        );
+
+        $campus = Campus::factory()->create();
+        $room = Room::factory()->create(['campus_id' => $campus->id]);
+        $category = CourseCategory::factory()->create();
+        $sourceCourse = Course::factory()->create([
+            'category_id' => $category->id,
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $targetCourse = Course::factory()->create([
+            'category_id' => $category->id,
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $sourceIntake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $sourceCourse->id,
+        ]);
+        $targetIntake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $targetCourse->id,
+        ]);
+        $sourceClass = $this->classForCourse($campus, $room, $sourceCourse, $sourceIntake, 'LOWER-FEE-SOURCE');
+        $targetClass = $this->classForCourse($campus, $room, $targetCourse, $targetIntake, 'LOWER-FEE-TARGET');
+        $student = $this->studentForCampus($campus);
+        foreach ([[$sourceCourse, $sourceIntake], [$targetCourse, $targetIntake]] as [$course, $intake]) {
+            Enrollment::query()->create([
+                'student_id' => $student->id,
+                'course_id' => $course->id,
+                'intake_id' => $intake->id,
+                'status' => 'active',
+            ]);
+        }
+        $sourceEnrollment = ClassEnrollment::query()->create([
+            'class_id' => $sourceClass->id,
+            'student_id' => $student->id,
+            'status' => 'enrolled',
+        ]);
+        Invoice::query()->create([
+            'invoice_number' => 'INV-LOWER-FEE-SOURCE',
+            'student_id' => $student->id,
+            'class_enrollment_id' => $sourceEnrollment->id,
+            'class_id' => $sourceClass->id,
+            'currency' => 'USD',
+            'total_amount' => 200,
+            'paid_amount' => 0,
+            'status' => 'issued',
+            'issued_at' => now(),
+        ]);
+        $this->createFeeVersion($targetCourse, $targetIntake, 150, 1, $administrator);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/class-enrollments/{$sourceEnrollment->id}/transfer", [
+                'target_class_id' => $targetClass->id,
+                'reason' => 'Lower-cost course requested.',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('data.fee_difference', '-50.00')
+            ->assertJsonPath('data.manual_review_required', true);
+
+        $this->assertDatabaseHas('class_enrollments', [
+            'id' => $sourceEnrollment->id,
+            'status' => 'enrolled',
+        ]);
+        $this->assertDatabaseCount('class_enrollments', 1);
+        $this->assertDatabaseCount('invoices', 1);
+    }
+
+    #[Group('TC-ATT-001-N')]
+    public function test_instructor_cannot_mark_attendance_for_an_unassigned_class(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $instructorUser = $this->userWithRole('Instructor');
+        $instructorUser->campuses()->attach($campus->id, ['is_primary' => true]);
+        $room = Room::factory()->create(['campus_id' => $campus->id]);
+        $category = CourseCategory::factory()->create();
+        $course = Course::factory()->create(['category_id' => $category->id, 'status' => 'active', 'is_active' => true]);
+        $intake = Intake::factory()->create(['campus_id' => $campus->id, 'course_id' => $course->id]);
+        $academicClass = $this->classForCourse($campus, $room, $course, $intake, 'UNASSIGNED-INSTRUCTOR');
+        $instructor = Instructor::factory()->create(['user_id' => $instructorUser->id]);
+        $student = $this->studentForCampus($campus);
+        Enrollment::query()->create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'status' => 'active',
+        ]);
+        ClassEnrollment::query()->create([
+            'class_id' => $academicClass->id,
+            'student_id' => $student->id,
+            'status' => 'enrolled',
+        ]);
+        $session = ScheduledSession::query()->create([
+            'class_id' => $academicClass->id,
+            'room_id' => $room->id,
+            'instructor_id' => $instructor->id,
+            'title' => 'Unassigned class session',
+            'starts_at' => now()->subHour(),
+            'ends_at' => now(),
+            'status' => 'scheduled',
+        ]);
+
+        $this->actingAs($instructorUser, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$session->id}/attendance", [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'present'],
+                ],
+            ])
+            ->assertForbidden();
+
+        $academicClass->instructors()->attach($instructor->id, [
+            'role' => 'lead',
+            'effective_from' => now()->subDay()->toDateString(),
+            'effective_to' => null,
+        ]);
+        $this->actingAs($instructorUser, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$session->id}/attendance", [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'present'],
+                ],
+            ])
+            ->assertOk();
+    }
+
+    private function classForCourse(Campus $campus, Room $room, Course $course, Intake $intake, string $code): AcademicClass
+    {
+        return AcademicClass::query()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'room_id' => $room->id,
+            'code' => $code,
+            'name' => $code,
+            'delivery_mode' => 'onsite',
+            'starts_on' => now()->subDay()->toDateString(),
+            'ends_on' => now()->addMonth()->toDateString(),
+            'capacity' => 10,
+            'status' => 'active',
+        ]);
     }
 
     private function studentForCampus(Campus $campus): Student
@@ -232,6 +902,28 @@ class AcademicDeliveryTest extends TestCase
             'applicant_id' => $applicant->id,
             'campus_id' => $campus->id,
             'status' => 'active',
+        ]);
+    }
+
+    private function createFeeVersion(Course $course, Intake $intake, int $amount, int $version, User $actor): void
+    {
+        $feeVersionId = DB::table('course_fee_versions')->insertGetId([
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'version' => $version,
+            'currency' => 'USD',
+            'total_amount' => $amount,
+            'changed_by' => $actor->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('course_fee_components')->insert([
+            'fee_version_id' => $feeVersionId,
+            'name' => 'Tuition',
+            'amount' => $amount,
+            'is_mandatory' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     }
 

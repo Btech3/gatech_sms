@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -17,13 +18,18 @@ return new class extends Migration
 
         Schema::table('courses', function (Blueprint $table) {
             $table->foreignId('category_id')->nullable()->after('department_id')->constrained('course_categories')->restrictOnDelete();
-            $table->string('status', 20)->default('draft')->after('description');
+            $table->string('status', 20)->default('active')->after('description');
             $table->string('delivery_mode', 20)->default('onsite')->after('status');
             $table->unsignedSmallInteger('default_capacity')->nullable()->after('delivery_mode');
             $table->string('duration_unit', 20)->default('months')->after('duration_months');
-            $table->unsignedInteger('version')->default(1)->after('duration_unit');
+            $table->unsignedInteger('duration_value')->nullable()->after('duration_unit');
+            $table->unsignedInteger('version')->default(1)->after('duration_value');
             $table->index(['status', 'category_id', 'name'], 'courses_status_category_name_index');
         });
+
+        DB::table('courses')->whereNotNull('duration_months')->update([
+            'duration_value' => DB::raw('duration_months'),
+        ]);
 
         Schema::create('course_versions', function (Blueprint $table) {
             $table->id();
@@ -170,6 +176,7 @@ return new class extends Migration
             $table->string('receipt_number', 40)->unique();
             $table->foreignId('student_id')->constrained()->restrictOnDelete();
             $table->decimal('amount', 12, 2);
+            $table->decimal('unallocated_amount', 12, 2)->default(0);
             $table->char('currency', 3)->default('USD');
             $table->string('method', 30);
             $table->string('reference', 120)->nullable();
@@ -227,7 +234,7 @@ return new class extends Migration
         Schema::table('courses', function (Blueprint $table) {
             $table->dropIndex('courses_status_category_name_index');
             $table->dropConstrainedForeignId('category_id');
-            $table->dropColumn(['status', 'delivery_mode', 'default_capacity', 'duration_unit', 'version']);
+            $table->dropColumn(['status', 'delivery_mode', 'default_capacity', 'duration_unit', 'duration_value', 'version']);
         });
         Schema::dropIfExists('course_categories');
     }

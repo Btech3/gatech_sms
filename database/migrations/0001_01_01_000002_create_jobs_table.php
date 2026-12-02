@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration
 {
     /**
-     * Run the migrations.
+     * Run the migrations. in detials this code creates three tables in the database: jobs, job_batches, and failed_jobs.
+     * The jobs table is used to store information about queued jobs, including the queue name, payload, number of attempts, and timestamps for when the job was reserved, available, and created.
      */
     public function up(): void
     {

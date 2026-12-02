@@ -1,20 +1,20 @@
 # Project status and live API verification
 
-**Checked:** 2026-11-27
+**Checked:** 2026-12-01
 
-**Branch and revision:** `feature/auth-cookie-v1`, `9a16e6b` (the current working tree contains uncommitted instructor code and documentation updates)
+**Branch and revision:** `feature/auth-cookie-v1`, `30f8d78` (the current working tree contains uncommitted academic-delivery integration and documentation updates)
 
 **Local test origin:** `http://127.0.0.1:8010`
 
 ## Executive summary
 
-The repository contains a Laravel API backend for authentication, role and permission administration, academy setup, user invitations, audit logs, and an admissions workflow foundation. It is not a complete School Management Portal: there is no student, applicant, or administrator-facing web application in this repository.
+The repository contains a Laravel API backend for authentication, administration, admissions, instructors, courses, classes, enrollment, schedules, attendance, payments, and dashboard summaries. It is not a complete School Management Portal: there is no student, applicant, or administrator-facing web application in this repository.
 
-The PHPUnit suite passes on its configured SQLite test database: **111 tests, 659 assertions**, including the new instructor feature tests and API documentation tests. These results do not prove successful execution against the configured MySQL database.
+The PHPUnit suite passes on its configured SQLite test database: **119 tests, 818 assertions**. This includes focused academic-delivery and API-documentation coverage. The academic-delivery feature file passes **8 tests, 123 assertions**; the OpenAPI route-path tests pass **2 tests, 120 assertions**. These results do not prove successful execution against the configured MySQL database.
 
-The user confirmed that `gatech_sms_clean_db` is a disposable local MySQL database with a backup. A recent `php artisan migrate:status` reports **all 14 migrations applied**, including the instructor schema. No role/permission seeding or school-record writes were performed. No production or staging database was accessed, migrated, or seeded.
+The last `php artisan migrate:status` check reports **14 migrations applied and the academic-delivery migration pending** in the configured local MySQL database. The pending migration was not applied. No production or staging database was accessed, migrated, or seeded.
 
-For this update, a temporary local server returned `200` from `/up`, `/docs/api`, and `/docs/api/openapi.yaml`; the served OpenAPI bytes matched the current file and contained the instructor operation and request/response schemas. The server was stopped afterward. Swagger UI's rendered display of the new operation and any successful authenticated business workflow remain unverified.
+Swagger's rendered UI and authenticated live business workflows were not exercised in this update. Automated HTTP tests ran against SQLite. OpenAPI route-path coverage passes, but this does not prove a successful Swagger login or MySQL workflow.
 
 ## Application structure
 
@@ -23,13 +23,13 @@ For this update, a temporary local server returned `200` from `/up`, `/docs/api`
 | `app/` | API controllers, Form Requests, JSON resources, models, middleware, and authentication, authorization, audit, settings, and admissions services |
 | `routes/api.php` | Versioned `/api/v1` authentication and administration routes |
 | `routes/web.php` and `resources/views/` | Welcome page and Swagger UI; no user-facing portal screens |
-| `database/migrations/` | 14 migration files covering authentication, MFA, instructor records, and the later administration/admissions schema |
+| `database/migrations/` | 15 migration files covering authentication, MFA, instructor records, administration/admissions, and pending academic-delivery schema |
 | `database/seeders/` | Role and permission catalogue and base seeding |
 | `database/factories/` | Test data factories |
 | `tests/` | PHPUnit feature coverage, including authentication and administration/admissions behavior |
 | `docs/api/` and `docs/testing/` | OpenAPI contract, endpoint inventory, and manual testing guides |
 
-Laravel reports **80 registered routes**: 73 versioned API operations and seven web, documentation, health, storage, or development-tool routes. The OpenAPI specification and endpoint inventory now document 73 operations, including four MFA endpoints and instructor creation. Swagger has not been rechecked live after these changes because the server is unavailable.
+Laravel reports **116 registered routes**, including 109 versioned API route registrations. The OpenAPI route-path test confirms that registered `/api/v1/auth/*` and `/api/v1/admin/*` paths are present in the specification. This is a path-presence check, not a full method/schema contract test. Swagger has not been rechecked live after these changes.
 
 ## What is implemented in the repository
 
@@ -42,15 +42,16 @@ Laravel reports **80 registered routes**: 73 versioned API operations and seven 
 | ADN-001 | User listing/invitations, invitation acceptance, deactivation, soft deletion, and reset-email request routes | Schema is applied locally. Live user-management and invitation workflows remain unverified. |
 | ADN-004–008 | Academy profile, campuses/rooms, academic sessions/intakes/holidays, departments, and supported system settings | Schema is applied locally. No front-end screens consume these APIs; live API workflows remain unverified. |
 | ADN-009 | Audit search/export and rejected mutation routes; audit events are exercised by feature tests | Schema is applied locally. Retention and deployment operations still need end-to-end verification. |
-| ADM-001–010 | API foundation for application creation, review, accept/reject/waitlist, admission into student/enrollment records, letters, withdrawal, waitlist promotion, and optional public submission | Schema is applied locally. A successful admissions workflow has only been verified in SQLite tests, not in live HTTP. Course-management endpoints are not registered, so the course/intake setup needed for testing must be prepared separately. |
-| INS-001 dependency slice | `POST /api/v1/admin/instructors` creates an active instructor and optionally creates an inactive/unverified account with the trusted Instructor role and invitation | Six focused SQLite tests pass and the instructor migration is applied locally. Live HTTP and actual invitation delivery have not been verified; Classes and Schedule APIs are still missing. |
+| ADM-001–010 | API foundation for application creation, review, accept/reject/waitlist, admission into student/enrollment records, letters, withdrawal, waitlist promotion, and optional public submission | A successful admissions workflow has only been verified in SQLite tests, not in live HTTP. |
+| Academic delivery foundation | Course categories and course lifecycle/prerequisites/fee versions; class creation, capacity and assignments; class enrollment/transfer/withdrawal; sessions; attendance; invoices/payments; permission-aware real-data dashboard | Selected paths have passing SQLite tests, but workbook acceptance coverage is incomplete. Positive transfer fee differences now require preview, fresh confirmation, `Invoices.Create`, and invoice generation; lower fees and unknown baselines require manual finance review. Class schedules remain class-owned, and transfer changes the student's enrollment rather than reassigning shared source sessions. Recurring sessions, rescheduling, complete withdrawal finance/waitlist handling, finance adjustments/refunds/reconciliation, and several dashboard criteria remain unfinished. The academic-delivery migration is pending in local MySQL. |
+| INS-001 dependency slice | `POST /api/v1/admin/instructors` creates an active instructor and optionally creates an inactive/unverified account with the trusted Instructor role and invitation | Focused SQLite tests pass and the instructor migration is applied locally. Live HTTP and actual invitation delivery have not been verified. |
 | XCT-001 | Backend permission middleware and permission catalogue provide authorization building blocks | Permission-driven navigation UI/API is not present. |
 | XCT-002 | None | Responsive portal UI is not present. |
 | XCT-003 | Several administrative collection endpoints use pagination | Consistent list behavior across a portal UI is not implemented or verified. |
 | XCT-004 | None | No legacy import pipeline or supplied legacy dataset was found in the repository. |
 | XCT-005 | Authentication, backend authorization, validation, throttling, and audit building blocks exist | Backup, encryption-at-rest, retention, privacy review, and production operational controls are not proven by this code-only review. |
 
-The exact workbook test-case trace is incomplete. Of the 48 expected positive/negative case IDs for ADN-001–009, XCT-001–005, and ADM-001–010, **21 IDs are attached to tests**: all 18 ADN cases and only three admissions cases (`TC-ADM-001-P`, `TC-ADM-002-P`, and `TC-ADM-004-N`). No XCT case IDs are attached to tests. The instructor dependency tests additionally carry `TC-INS-001-P` and `TC-INS-001-N`. The passing suite must not be interpreted as all workbook acceptance cases passing.
+The exact workbook test-case trace remains incomplete. Of the 48 expected positive/negative case IDs for ADN-001–009, XCT-001–005, and ADM-001–010, **21 IDs are attached to tests**: all 18 ADN cases and only three admissions cases (`TC-ADM-001-P`, `TC-ADM-002-P`, and `TC-ADM-004-N`). No XCT case IDs are attached to tests. Academic-delivery feature coverage now exercises selected CRS/CLS/SCH/ATT/PAY/DSH case groups, but does not cover all acceptance criteria. The instructor dependency tests additionally carry `TC-INS-001-P` and `TC-INS-001-N`. The passing suite must not be interpreted as all workbook acceptance cases passing.
 
 ### Least-privilege permission change
 
@@ -74,7 +75,7 @@ Swagger UI was previously opened at `http://127.0.0.1:8010/docs/api`; at that ti
 
 The admissions public-submission feature flag reports **false** in the local Laravel configuration. The prior `422` exposed that the controller-level check ran too late: the Form Request had already validated the empty payload. The check now runs as route middleware, and SQLite regression coverage verifies that disabled submissions consistently return `404` before validation. A valid live submission was not attempted.
 
-A temporary local server was started and returned `200` for `/up`, `/docs/api`, and `/docs/api/openapi.yaml`. The OpenAPI response included the instructor operation and its request/response schemas and was byte-for-byte identical to the checked-in specification. The server was stopped after this check. `php artisan route:list` confirms there are 73 versioned API operations, including `POST /api/v1/admin/instructors` guarded by Sanctum authentication, idle-session enforcement, MFA verification, and `Instructors.Create`. The instructor POST was not executed because no authorized local test credentials are prepared.
+A temporary local server returned `200` for `/up`, `/docs/api`, and `/docs/api/openapi.yaml` during the prior instructor check; the served document matched the repository file at that time. The server was stopped afterward. At that time, `POST /api/v1/admin/instructors` was guarded by Sanctum authentication, idle-session enforcement, MFA verification, and `Instructors.Create`; it was not executed because no authorized local test credentials were prepared. The current route table has since grown to 109 versioned API route registrations, but no new authenticated live check was performed.
 
 The previous read-only MySQL check found five user rows, with **zero active** and **zero email-verified** accounts. No password was available for a known test account. No login credentials were guessed, no user was created or modified, and no mail was sent. Therefore these flows remain unverified live:
 
@@ -101,7 +102,7 @@ These are the low-risk requests executed in the previous live session; they do n
 
 ### How to finish an authenticated Swagger workflow
 
-There is currently no active, verified local account with known test credentials, so a valid login test cannot be completed without preparing a local test account. The schema migrations are already applied to the confirmed disposable local database, but the role/permission catalogue has not been seeded. Do not use production credentials. After preparing and verifying an authorized local test account:
+There is currently no active, verified local account with known test credentials, so a valid login test cannot be completed without preparing a local test account. Authentication and authorization migrations are applied to the confirmed disposable local database, but the role/permission catalogue has not been seeded and the academic-delivery migration remains pending. Do not use production credentials. After preparing and verifying an authorized local test account:
 
 1. Keep Swagger and the API on the same host and port.
 2. Expand **POST `/api/v1/auth/login`**, enter the test account's email and password, and execute. Expect `200` and a public `data` user object, with no bearer token in the response.
@@ -116,7 +117,7 @@ Do not treat an unauthenticated `401` as proof that a protected business operati
 
 Use the [production release runbook](PRODUCTION_RELEASE_RUNBOOK.md) before selecting a deployment target. This update checked migration status only on the confirmed disposable local database; it did not connect to, migrate, or deploy to staging or production.
 
-1. Restart the local Laravel server on port 8010 and confirm `/up`, Swagger UI, and the 73-operation OpenAPI specification load.
+1. Restart the local Laravel server on port 8010 and confirm `/up`, Swagger UI, and the current OpenAPI specification load. Laravel currently reports 109 versioned API route registrations; this is not a count of fully documented operations.
 2. Seed the role/permission catalogue only in the approved disposable local database, then provision a dedicated active, verified test administrator through the documented bootstrap process. No test-account credentials are currently available.
 3. Complete the Swagger cookie-session workflow, then test authorized and unauthorized user, instructor, and admissions operations against local MySQL, checking expected database changes and rejection cases.
 4. Expand tests and documentation to cover all missing workbook IDs, especially XCT-001–005 and ADM-003–010.

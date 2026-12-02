@@ -5,7 +5,7 @@ Use fictitious data and a local/test database only. Do not test with production 
 ## Before starting
 
 1. Confirm Laravel points to a disposable local MySQL/MariaDB database and not production.
-2. Run `php artisan migrate:status` to inspect the selected database. The confirmed disposable local MySQL database currently shows all 14 migrations as applied; verify `.env` before acting on any other target.
+2. Run `php artisan migrate:status` to inspect the selected database. The last checked disposable local MySQL database had 14 migrations applied and the academic-delivery migration pending; verify `.env` before acting on any other target.
 3. Before changing another local or shared database, confirm the target, take an approved backup, and follow its release process. Never run migrations against production as part of this test guide.
 4. Keep the local mailer as `log` until a private SMTP configuration is ready.
 5. Start the server and use one consistent origin and port, for example `http://127.0.0.1:8010`.

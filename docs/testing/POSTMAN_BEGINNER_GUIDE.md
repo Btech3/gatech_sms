@@ -44,7 +44,7 @@ This guide uses the API that exists today: a session cookie, not an access token
 
    Leave this PowerShell window open while testing.
 
-   Before testing administration or admissions, run `php artisan migrate:status`. The confirmed disposable local MySQL database currently shows all 14 migrations as applied. This does not confirm any other environment. Check `.env` and take an approved backup before changing another database; use the [production release runbook](PRODUCTION_RELEASE_RUNBOOK.md) for staging or production.
+   Before testing administration or admissions, run `php artisan migrate:status`. The last local MySQL check showed 14 migrations applied and the academic-delivery migration pending. Do not apply it until you have confirmed `.env` targets the intended disposable development database and have an approved backup. This does not confirm any other environment; use the [production release runbook](PRODUCTION_RELEASE_RUNBOOK.md) for staging or production.
 9. Open a second PowerShell window in the project directory and run `php artisan queue:work database`. Leave it open while testing registration so queued verification mail is processed. The default local `log` mailer records the message; it does not send mail to an inbox.
 10. For each request, use `{{base_url}}` at the start of the URL. Save it into the collection with **Save**.
 
@@ -116,7 +116,7 @@ These requests were previously executed against the local Swagger UI at `http://
 | `POST /api/v1/auth/register` with `{}` | `422` with required-field errors | `422` with all five required fields reported |
 | `POST /api/v1/auth/admissions/applications` with `{}` | `404` while public admissions are disabled; no application created | The earlier live check returned `422` before the middleware fix. The new SQLite regression test confirms the disabled gate returns `404` before validation; live HTTP has not yet been rechecked. |
 
-The prior checks were live local HTTP results, not SQLite test results. Since then, the route table and OpenAPI specification have grown to 73 versioned API operations, including MFA and instructor creation. For this update, a temporary local server returned `200` from `/up`, `/docs/api`, and `/docs/api/openapi.yaml`; the served OpenAPI bytes matched the repository file and included the instructor operation and schemas. The server was then stopped. The instructor operation itself and Swagger's rendered view of that new operation were not exercised. A successful login and authenticated business operation remain unverified: there is no active, verified local administrator with known test credentials. The confirmed disposable local MySQL database now has all 14 migrations applied, but its roles and permissions have not been seeded. The invalid requests above do not create accounts or applications.
+The requests in the table are earlier live local HTTP observations, not results from this turn. A successful login and authenticated business operation remain unverified: no active, verified local administrator with known test credentials was available. The feature suite in this turn ran against SQLite. The latest MySQL migration-status check showed the new academic-delivery migration is still pending; it was not applied. The invalid requests above do not create accounts or applications.
 
 ## Phase A: test roles and permissions
 
@@ -171,7 +171,7 @@ All examples use `{{base_url}}`, the same `Origin`, session cookie, and CSRF hea
    This example removes `Payments.Record` from Finance Officer. Read the returned matrix and confirm that permission is no longer granted. An authenticated user without `Permissions.Manage` receives `403`; a manager cannot grant permissions they do not personally hold.
 6. **Try the assigned-role delete guard:** send `DELETE {{base_url}}/api/v1/admin/roles/{role_id}` for a role assigned to a user. Expect `409` with the assigned-user count. Built-in roles cannot be deleted.
 
-The repository does not yet include a live payments API or a frontend navigation interface. The feature test verifies the `Payments.Record` authorization middleware using a test-only route; UI behavior will be validated when the related frontend/payment feature is implemented.
+The backend now includes course, class, enrollment, schedule, attendance, invoice, payment, and dashboard routes. There is still no frontend navigation interface. Automated HTTP tests exercise selected backend workflows on SQLite; they do not prove authenticated Swagger or MySQL behavior.
 
 ## Phase A continuation: academy setup, settings, and audit logs
 
@@ -284,7 +284,23 @@ This is the first dependency step toward real class and schedule data. Do not tr
 6. Submit the same instructor email again. Expect `422` and no second instructor or user. If the acting account lacks `Instructors.Create`, expect `403`; if no session exists, expect `401`.
 7. Check that the created instructor and optional user/account invitation are present in the local database or response as appropriate. Do not claim that notification delivery succeeded merely because the invitation was queued.
 
-The route has focused automated feature tests on SQLite and its migration has been applied to the disposable local MySQL database. The live request, notification delivery, and current Swagger rendering remain unverified while the server is unavailable.
+The route has focused automated feature tests on SQLite. The live request, notification delivery, and current Swagger rendering remain unverified while the server is unavailable.
+
+## Courses, classes, schedule, attendance, and payments
+
+These are API workflows, not UI checks. Use an account with the matching permissions, one cookie jar, and the CSRF header for every write request. Use IDs returned by earlier requests; do not copy production data into a local test.
+
+1. In Swagger, open **Courses** and create a course category, then create a course with its duration, delivery mode, and currency. Publish it. Expect `201` for creation and `200` with active status after publishing.
+2. In **Classes**, create a class using an active course, an open intake, a campus, and an active room. Publish the class. Expect `201`, then `200`; the class must be in `upcoming` or `active` state before enrollment.
+3. Use a student who has an active admission enrollment for that course and intake. Submit `POST /api/v1/admin/class-enrollments` with `class_id` and `student_id`. Expect `201`. A student from another campus, a student not admitted to that intake, or a full class is rejected with `422`.
+4. Create a scheduled session with a room and start/end times inside the class dates. A conflicting room booking returns `422`. For instructor sessions, the instructor must be active, assigned to the class, and free at that time.
+5. Mark attendance at `POST /api/v1/admin/scheduled-sessions/{session_id}/attendance` with a `records` array of enrolled student IDs and statuses (`present`, `absent`, `late`, or `excused`). Expect `200`; records are locked and audited. Future sessions, cancelled sessions, non-enrolled students, and sessions outside the configured marking window return `422`.
+6. Correct an existing record with `PATCH /api/v1/admin/scheduled-sessions/{session_id}/attendance/{record_id}` and both `status` and `reason`. Expect `200` and an audit entry. Only Academy/System Administrators can correct after 30 days or class closure.
+7. Complete the session with `POST /api/v1/admin/scheduled-sessions/{session_id}/complete` after its end time and after every enrolled student has a record. Expect `200`. The class cannot close while it has unfinished sessions or missing attendance.
+8. A payment requires an issued/partial invoice for that student and currency. Class enrollment creates invoices only when `enrollment.generate_invoice` is enabled and there is a configured non-zero fee. Submit `POST /api/v1/admin/payments` with `student_id`, `amount`, `currency`, `method`, `payment_date` (`YYYY-MM-DD`), and `invoice_id`. Non-cash methods also require `reference`. Expect `201`, a receipt number, allocations, and updated invoice balance. Future dates and overpayments are rejected unless the payment setting explicitly permits overpayment; duplicate references return a warning.
+9. Load `GET /api/v1/admin/dashboard`. Values are built from real records and permissions; missing source data is not fabricated. Payment data is omitted when the user lacks `Payments.View`.
+
+The full workflow has not been run against the configured MySQL database or through an authenticated Swagger session. The regression suite's SQLite results are reported separately and do not imply those live checks passed. Transfer fee preview and positive-difference confirmation are implemented, but lower-fee credits/refunds still require finance review. Rescheduling/make-up sessions, finance adjustments/refunds, and offline attendance remain incomplete; do not treat these steps as proving those stories.
 
 ## Troubleshooting
 

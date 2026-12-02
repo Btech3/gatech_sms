@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AcademicClass;
+use App\Models\Course;
 use App\Models\Instructor;
+use App\Models\Intake;
+use App\Models\Room;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Authorization\CampusAccess;
@@ -47,17 +50,33 @@ class AcademicClassController extends Controller
             'delivery_mode' => ['required', 'string', 'in:onsite,online,hybrid'],
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'capacity' => ['required', 'integer', 'min:1'],
+            'capacity' => ['sometimes', 'integer', 'min:1'],
         ]);
         $actor = $this->actor($request);
         $campusAccess->findFor($actor, $validated['campus_id']);
-        $course = \App\Models\Course::query()->findOrFail($validated['course_id']);
+        $course = Course::query()->findOrFail($validated['course_id']);
         if ($course->status !== 'active') {
             throw ValidationException::withMessages(['course_id' => ['Only active courses can be used to create classes.']]);
         }
-        $intake = \App\Models\Intake::query()->findOrFail($validated['intake_id']);
+        $intake = Intake::query()->findOrFail($validated['intake_id']);
         if ($intake->campus_id !== (int) $validated['campus_id'] || $intake->course_id !== (int) $validated['course_id']) {
             throw ValidationException::withMessages(['intake_id' => ['The intake must belong to the selected campus and course.']]);
+        }
+        if (! $intake->is_active) {
+            throw ValidationException::withMessages(['intake_id' => ['The selected intake is inactive.']]);
+        }
+        $validated['capacity'] ??= $course->default_capacity;
+        if ($validated['capacity'] === null) {
+            throw ValidationException::withMessages(['capacity' => ['Capacity is required when the course has no default capacity.']]);
+        }
+        if (($validated['room_id'] ?? null) !== null) {
+            $room = Room::query()->findOrFail($validated['room_id']);
+            if ($room->campus_id !== (int) $validated['campus_id'] || $room->status !== Room::STATUS_ACTIVE) {
+                throw ValidationException::withMessages(['room_id' => ['The room must be active and belong to the selected campus.']]);
+            }
+            if ($validated['capacity'] > $room->capacity && ! $actor->hasPermission('Classes.Override')) {
+                throw ValidationException::withMessages(['capacity' => ['Class capacity cannot exceed room capacity without Classes.Override permission.']]);
+            }
         }
 
         $academicClass = DB::transaction(function () use ($validated, $course, $actor, $auditLogger, $request): AcademicClass {
@@ -92,9 +111,13 @@ class AcademicClassController extends Controller
         if (! $actor->isBootstrapAdministrator()) {
             $campusAccess->findFor($actor, $academicClass->campus_id);
         }
-        DB::transaction(function () use ($academicClass, $actor, $auditLogger, $request): void {
-            $academicClass->forceFill(['status' => 'upcoming'])->save();
-            $auditLogger->record($actor, 'Classes', 'published', 'academic_class', $academicClass->id, afterValues: ['status' => 'upcoming'], request: $request);
+        if ($academicClass->status !== 'draft') {
+            throw ValidationException::withMessages(['status' => ['Only a draft class can be published.']]);
+        }
+        $status = $academicClass->starts_on->isFuture() ? 'upcoming' : 'active';
+        DB::transaction(function () use ($academicClass, $actor, $auditLogger, $request, $status): void {
+            $academicClass->forceFill(['status' => $status])->save();
+            $auditLogger->record($actor, 'Classes', 'published', 'academic_class', $academicClass->id, afterValues: ['status' => $status], request: $request);
         });
 
         return response()->json(['data' => $academicClass->refresh()]);
@@ -119,6 +142,9 @@ class AcademicClassController extends Controller
             $roomCapacity = (int) $academicClass->room()->value('capacity');
             if ((int) $validated['capacity'] > $roomCapacity && ($validated['confirm_overroom'] ?? false) !== true) {
                 throw ValidationException::withMessages(['confirm_overroom' => ['The requested capacity exceeds room capacity. Set confirm_overroom true and provide a reason.']]);
+            }
+            if ((int) $validated['capacity'] > $roomCapacity && ! $actor->hasPermission('Classes.Override')) {
+                abort(403, 'Classes.Override permission is required to exceed room capacity.');
             }
             if ((int) $validated['capacity'] > $roomCapacity && empty($validated['reason'])) {
                 throw ValidationException::withMessages(['reason' => ['A reason is required for over-room capacity.']]);
@@ -183,6 +209,10 @@ class AcademicClassController extends Controller
         if (! $actor->isBootstrapAdministrator()) {
             $campusAccess->findFor($actor, $academicClass->campus_id);
         }
+        $isInstructor = $actor->roles()->where('roles.name', 'Instructor')->exists();
+        if ($isInstructor && ! $academicClass->instructors()->where('instructors.user_id', $actor->id)->exists()) {
+            abort(403, 'Instructors may only view rosters for their assigned classes.');
+        }
         $students = $academicClass->enrollments()
             ->where('status', 'enrolled')
             ->with('student.applicant:id,first_name,last_name,email,phone')
@@ -207,9 +237,17 @@ class AcademicClassController extends Controller
         if (! $actor->isBootstrapAdministrator()) {
             $campusAccess->findFor($actor, $academicClass->campus_id);
         }
-        $unmarked = $academicClass->sessions()
-            ->where('status', 'completed')
-            ->whereDoesntHave('attendanceRecords')
+        $unmarked = DB::table('scheduled_sessions as session')
+            ->join('class_enrollments as enrollment', 'enrollment.class_id', '=', 'session.class_id')
+            ->where('session.class_id', $academicClass->id)
+            ->where('session.status', 'completed')
+            ->where('enrollment.status', 'enrolled')
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')
+                    ->from('attendance_records')
+                    ->whereColumn('attendance_records.scheduled_session_id', 'session.id')
+                    ->whereColumn('attendance_records.student_id', 'enrollment.student_id');
+            })
             ->count();
         $unfinishedSessions = $academicClass->sessions()
             ->whereNotIn('status', ['completed', 'cancelled'])
@@ -220,13 +258,17 @@ class AcademicClassController extends Controller
                 $details[] = "{$unfinishedSessions} session(s) are not completed or cancelled";
             }
             if ($unmarked > 0) {
-                $details[] = "{$unmarked} completed session(s) have no attendance records";
+                $details[] = "{$unmarked} enrolled student/session pair(s) are missing attendance records";
             }
             throw ValidationException::withMessages(['status' => implode('; ', $details)]);
         }
         DB::transaction(function () use ($academicClass, $actor, $auditLogger, $request): void {
             $academicClass->update(['status' => 'completed']);
             $academicClass->sessions()->where('status', '!=', 'cancelled')->update(['status' => 'completed']);
+            DB::table('attendance_records')
+                ->whereIn('scheduled_session_id', $academicClass->sessions()->select('id'))
+                ->whereNull('locked_at')
+                ->update(['locked_at' => now()]);
             $academicClass->enrollments()->where('status', 'enrolled')->update(['status' => 'completed']);
             $auditLogger->record($actor, 'Classes', 'closed', 'academic_class', $academicClass->id, afterValues: ['status' => 'completed'], request: $request);
         });

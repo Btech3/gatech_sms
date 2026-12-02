@@ -24,6 +24,7 @@ class Course extends Model
         'default_capacity',
         'duration_months',
         'duration_unit',
+        'duration_value',
         'version',
         'fee_amount',
         'currency',
@@ -35,6 +36,7 @@ class Course extends Model
     {
         return [
             'duration_months' => 'integer',
+            'duration_value' => 'integer',
             'default_capacity' => 'integer',
             'version' => 'integer',
             'fee_amount' => 'decimal:2',
@@ -61,5 +63,15 @@ class Course extends Model
     public function classes(): HasMany
     {
         return $this->hasMany(AcademicClass::class, 'course_id');
+    }
+
+    public function prerequisites(): HasMany
+    {
+        return $this->hasMany(CoursePrerequisite::class, 'course_id');
+    }
+
+    public function versions(): HasMany
+    {
+        return $this->hasMany(CourseVersion::class);
     }
 }

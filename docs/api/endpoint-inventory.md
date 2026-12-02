@@ -1,6 +1,6 @@
 # Endpoint inventory
 
-This inventory was checked against Laravel's registered route table and the route/controller implementation. The application currently registers 109 versioned API route registrations; the full route table contains 116 rows, including seven web, documentation, health, storage, or development-tool routes. The OpenAPI route-path test confirms registered authentication and administration paths are present, but does not validate every HTTP method or schema. The academic-delivery migration remains pending in the last checked local MySQL database; staging and production remain unverified. See the [live verification report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+This inventory was checked against Laravel's registered route table and the route/controller implementation. The application currently registers 114 versioned API route registrations; the full route table contains 121 rows, including seven web, documentation, health, storage, or development-tool routes. The OpenAPI route-path test confirms registered authentication and administration paths are present, but does not validate every HTTP method or schema. The academic-delivery migration remains pending in the last checked local MySQL database; staging and production remain unverified. See the [live verification report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 ## Versioned authentication API
 
@@ -136,6 +136,11 @@ System-setting keys have explicit validation and do not accept provider credenti
 | API-107 | Payments | `GET /api/v1/admin/payments` | List campus-scoped payments | Sanctum session; `Payments.View` | Implemented |
 | API-108 | Payments | `POST /api/v1/admin/payments` | Record payment and allocate to invoice(s) | Sanctum session; `Payments.Record` | Implemented; selected SQLite feature-tested |
 | API-109 | Dashboard | `GET /api/v1/admin/dashboard` | Read permission-aware real-data dashboard summaries | Sanctum session; `Dashboard.View` | Implemented; selected SQLite feature-tested |
+| API-110 | Students | `GET /api/v1/admin/students` | Search/filter campus-scoped students by status, course/class, search, sort, and page size; return status counts | Sanctum session; `Students.View`; campus scope | Implemented; SQLite feature-tested |
+| API-111 | Students | `POST /api/v1/admin/students` | Directly register an active student; requires campus, names, date of birth, gender, and phone; email and guardian details are optional unless the student is a minor | Sanctum session; `Students.Create`; campus scope | Implemented; SQLite feature-tested |
+| API-112 | Students | `GET /api/v1/admin/students/{student}` | Read a campus-scoped student profile and current enrollments | Sanctum session; `Students.View`; campus scope | Implemented; SQLite feature-tested |
+| API-113 | Students | `PATCH /api/v1/admin/students/{student}` | Update personal details and audit changed values | Sanctum session; `Students.Edit`; campus scope | Implemented; SQLite feature-tested |
+| API-114 | Students | `PATCH /api/v1/admin/students/{student}/status` | Change student status with `status`, `reason`, and `effective_on` | Sanctum session; `Students.ChangeStatus`; campus scope | Implemented; SQLite feature-tested |
 
 Protected administrator APIs reject public role assignment to the bootstrap role. Public registration remains unprivileged.
 
@@ -143,7 +148,7 @@ Protected administrator APIs reject public role assignment to the bootstrap role
 
 Laravel's registered route count is tracked separately from the versioned business endpoints. The following are web, framework, or tooling routes, not versioned business API operations:
 
-The current route table contains 116 entries: 109 versioned API registrations and 7 web, framework, documentation, or development-tool routes.
+The current route table contains 121 entries: 114 versioned API registrations and 7 web, framework, documentation, or development-tool routes.
 
 | Route | Owner | Purpose / documentation status |
 |---|---|---|
@@ -165,6 +170,6 @@ The current route table contains 116 entries: 109 versioned API registrations an
 - Production HTTP requests are rejected with `400`; use HTTPS in production.
 - Administrative lists default to 50 records per page. Audit logs support user, module, action, entity, and date filters with 25/50/100 page sizes.
 
-All current migrations are applied to the confirmed disposable local MySQL database. Role and permission seeding has not been run there, and no active, verified administrator credentials are available for live authenticated tests. The API server on port 8010 was unavailable at the latest check. Admissions, MFA, and instructor workflows have SQLite feature coverage; only the instructor schema migration has been additionally applied on the local MySQL database. A responsive portal UI (XCT-002) and legacy-data import process (XCT-004) are not implemented. Operational backup, encryption, privacy, and retention guarantees require deployment configuration and verification. The automated test suite does not yet carry all workbook test-case IDs; see the [project status report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
+The last MySQL migration-status check before the current Student changes reported 14 migrations applied and the academic-delivery migration pending. It was not rerun after adding three Student migrations, and none of those three was applied in this update. Role and permission seeding has not been verified there, and no active, verified administrator credentials are available for live authenticated tests. The API server on port 8010 was unavailable at the latest check. Admissions, MFA, instructor, and Student workflows have SQLite feature coverage; the instructor schema migration had previously been applied on local MySQL. A responsive portal UI (XCT-002) and legacy-data import process (XCT-004) are not implemented. Operational backup, encryption, privacy, and retention guarantees require deployment configuration and verification. The automated test suite does not yet carry all workbook test-case IDs; see the [project status report](../testing/PROJECT_STATUS_AND_LIVE_API_VERIFICATION.md).
 
 See the [OpenAPI specification](openapi.yaml) for request schemas and response examples.

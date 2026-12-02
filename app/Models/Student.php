@@ -11,12 +11,38 @@ class Student extends Model
 {
     use HasFactory;
 
+    public const STATUS_ACTIVE = 'active';
+
+    public const STATUS_INACTIVE = 'inactive';
+
+    public const STATUS_WITHDRAWN = 'withdrawn';
+
+    public const STATUS_GRADUATED = 'graduated';
+
+    /**
+     * @var list<string>
+     */
+    public const STATUSES = [
+        self::STATUS_ACTIVE,
+        self::STATUS_INACTIVE,
+        self::STATUS_WITHDRAWN,
+        self::STATUS_GRADUATED,
+    ];
+
     protected $fillable = [
         'student_number',
         'applicant_id',
         'campus_id',
         'status',
+        'finance_review_required',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'finance_review_required' => 'boolean',
+        ];
+    }
 
     public function applicant(): BelongsTo
     {
@@ -26,5 +52,10 @@ class Student extends Model
     public function enrollments(): HasMany
     {
         return $this->hasMany(Enrollment::class);
+    }
+
+    public function classEnrollments(): HasMany
+    {
+        return $this->hasMany(ClassEnrollment::class);
     }
 }

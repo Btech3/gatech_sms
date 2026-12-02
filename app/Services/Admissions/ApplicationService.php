@@ -11,13 +11,17 @@ use App\Models\Intake;
 use App\Models\Student;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
+use App\Services\Students\StudentNumberGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class ApplicationService
 {
-    public function __construct(private readonly AuditLogger $auditLogger) {}
+    public function __construct(
+        private readonly AuditLogger $auditLogger,
+        private readonly StudentNumberGenerator $studentNumbers,
+    ) {}
 
     public function create(
         User $actor,
@@ -198,9 +202,9 @@ class ApplicationService
             $student = Student::query()->firstOrCreate(
                 ['applicant_id' => $application->applicant_id],
                 [
-                    'student_number' => $this->nextStudentNumber(),
+                    'student_number' => $this->studentNumbers->next(),
                     'campus_id' => $application->campus_id,
-                    'status' => 'active',
+                    'status' => Student::STATUS_ACTIVE,
                 ],
             );
 
@@ -263,14 +267,6 @@ class ApplicationService
         $sequence = (int) Application::query()->whereYear('created_at', $year)->count() + 1;
 
         return 'APP-'.$year.'-'.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
-    }
-
-    private function nextStudentNumber(): string
-    {
-        $year = now()->format('Y');
-        $sequence = (int) Student::query()->whereYear('created_at', $year)->count() + 1;
-
-        return 'STU-'.$year.'-'.str_pad((string) $sequence, 5, '0', STR_PAD_LEFT);
     }
 
     private function nextLetterNumber(): string

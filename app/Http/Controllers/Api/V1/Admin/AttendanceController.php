@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\ClassEnrollment;
 use App\Models\ScheduledSession;
+use App\Models\Student;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Authorization\CampusAccess;
@@ -57,6 +58,18 @@ class AttendanceController extends Controller
         }
 
         DB::transaction(function () use ($validated, $session, $actor, $auditLogger, $request): void {
+            $students = Student::query()
+                ->whereIn('id', array_column($validated['records'], 'student_id'))
+                ->lockForUpdate()
+                ->get(['id', 'status'])
+                ->keyBy('id');
+
+            if ($students->contains(fn (Student $student): bool => $student->status === Student::STATUS_GRADUATED)) {
+                throw ValidationException::withMessages([
+                    'records' => ['Attendance cannot be changed for a graduated student.'],
+                ]);
+            }
+
             foreach ($validated['records'] as $record) {
                 if (! ClassEnrollment::query()
                     ->where('class_id', $session->class_id)
@@ -118,14 +131,23 @@ class AttendanceController extends Controller
             abort(403, 'Only an Academy Administrator may correct attendance after class closure.');
         }
         DB::transaction(function () use ($record, $validated, $actor, $auditLogger, $request): void {
-            $before = $record->status;
-            $record->update([
+            $student = Student::query()->whereKey($record->student_id)->lockForUpdate()->firstOrFail();
+
+            if ($student->status === Student::STATUS_GRADUATED) {
+                throw ValidationException::withMessages([
+                    'status' => ['Attendance cannot be changed for a graduated student.'],
+                ]);
+            }
+
+            $lockedRecord = AttendanceRecord::query()->whereKey($record->id)->lockForUpdate()->firstOrFail();
+            $before = $lockedRecord->status;
+            $lockedRecord->update([
                 'status' => $validated['status'],
                 'reason' => $validated['reason'],
                 'marked_by' => $actor->id,
                 'marked_at' => now(),
             ]);
-            $auditLogger->record($actor, 'Attendance', 'corrected', 'attendance_record', $record->id, beforeValues: ['status' => $before], afterValues: ['status' => $validated['status'], 'reason' => $validated['reason']], request: $request);
+            $auditLogger->record($actor, 'Attendance', 'corrected', 'attendance_record', $lockedRecord->id, beforeValues: ['status' => $before], afterValues: ['status' => $validated['status'], 'reason' => $validated['reason']], request: $request);
         });
 
         return response()->json(['data' => $record->refresh()]);

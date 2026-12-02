@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\Admin\PermissionController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RoomController;
 use App\Http\Controllers\Api\V1\Admin\ScheduleController;
+use App\Http\Controllers\Api\V1\Admin\StudentController;
 use App\Http\Controllers\Api\V1\Admin\SystemSettingController;
 use App\Http\Controllers\Api\V1\Admin\UserController;
 use App\Http\Controllers\Api\V1\Auth\AuthenticatedSessionController;
@@ -148,6 +149,24 @@ Route::prefix('v1/admin')
         Route::post('/instructors', [InstructorController::class, 'store'])
             ->middleware('permission:Instructors.Create')
             ->name('instructors.store');
+        Route::get('/students', [StudentController::class, 'index'])
+            ->middleware('permission:Students.View')
+            ->name('students.index');
+        Route::post('/students', [StudentController::class, 'store'])
+            ->middleware('permission:Students.Create')
+            ->name('students.store');
+        Route::get('/students/{student}', [StudentController::class, 'show'])
+            ->whereNumber('student')
+            ->middleware('permission:Students.View')
+            ->name('students.show');
+        Route::patch('/students/{student}', [StudentController::class, 'update'])
+            ->whereNumber('student')
+            ->middleware('permission:Students.Edit')
+            ->name('students.update');
+        Route::patch('/students/{student}/status', [StudentController::class, 'changeStatus'])
+            ->whereNumber('student')
+            ->middleware('permission:Students.ChangeStatus')
+            ->name('students.status');
         Route::get('/course-categories', [CourseController::class, 'categoryIndex'])
             ->middleware('permission:Courses.Manage')
             ->name('course-categories.index');

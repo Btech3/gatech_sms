@@ -37,6 +37,8 @@ tags:
     description: Protected user administration and invitation management
   - name: Instructors
     description: Protected instructor record creation and optional account invitation
+  - name: Students
+    description: Campus-scoped student registry, personal details, and lifecycle
   - name: Admissions
     description: Application review, decisions, admission, withdrawal, and optional public submission
   - name: Courses
@@ -1833,6 +1835,150 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/students:
+    get:
+      tags: [Students]
+      operationId: listStudents
+      summary: List and search students
+      description: Requires Students.View. Results are campus-scoped and default to active students. Cohort filtering is not available until cohort management is implemented.
+      security:
+        - sessionCookie: []
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [all, active, inactive, withdrawn, graduated], default: active}}
+        - name: search
+          in: query
+          description: Case-insensitive partial match on student number, name, phone, or email.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+        - {name: course_id, in: query, schema: {type: integer}}
+        - {name: class_id, in: query, schema: {type: integer}}
+        - {name: sort_by, in: query, schema: {type: string, enum: [student_number, status, created_at], default: created_at}}
+        - {name: sort_direction, in: query, schema: {type: string, enum: [asc, desc], default: desc}}
+        - {name: per_page, in: query, schema: {type: integer, enum: [25, 50, 100], default: 25}}
+      responses:
+        '200':
+          description: Paginated students and visible status counts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentCollectionEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Students]
+      operationId: createStudent
+      summary: Register a student directly
+      description: Requires Students.Create. Creates a student without an application for walk-in or legacy registration. The action is audited; duplicate matches return a warning and link when visible to the actor.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentCreateRequest'
+      responses:
+        '201':
+          description: Student created with an automatically generated student number.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentResourceEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/students/{student}:
+    parameters:
+      - {name: student, in: path, required: true, schema: {type: integer}}
+    get:
+      tags: [Students]
+      operationId: showStudent
+      summary: Show a campus-scoped student profile
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Student personal details and available enrollment records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentResourceEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Students]
+      operationId: updateStudent
+      summary: Update student personal details
+      description: Requires Students.Edit. Student number, campus, and status are not mutable through this operation. Old and new values are audited.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentUpdateRequest'
+      responses:
+        '200':
+          description: Updated student profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentResourceEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/students/{student}/status:
+    parameters:
+      - {name: student, in: path, required: true, schema: {type: integer}}
+    patch:
+      tags: [Students]
+      operationId: changeStudentStatus
+      summary: Change student lifecycle status
+      description: Requires Students.ChangeStatus. A reason and effective date are required. Withdrawals end active enrollments and raise the finance-review flag. Reactivating withdrawn students is blocked pending Academy Head approval workflow.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentStatusRequest'
+      responses:
+        '200':
+          description: Updated status and current student profile.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /api/v1/admin/users:
     get:
       tags: [Administration]
@@ -2259,7 +2405,8 @@ paths:
       tags: [Classes]
       operationId: transferClassEnrollment
       summary: Transfer a student to another class
-      description: Requires Enrollment.Transfer, a reason, an open target class, target-course admission, and available capacity. A positive fee difference requires an initial preview response, then confirmation with the exact displayed amount; creating the difference invoice also requires Invoices.Create. Lower fees, mixed currencies, or an unknown source baseline require manual finance review and do not transfer. Sessions remain owned by their classes: the new enrollment gives the student the target class schedule, and shared source sessions are not reassigned.
+      description: >-
+        Requires Enrollment.Transfer, a reason, an open target class, target-course admission, and available capacity. A positive fee difference requires an initial preview response, then confirmation with the exact displayed amount; creating the difference invoice also requires Invoices.Create. Lower fees, mixed currencies, or an unknown source baseline require manual finance review and do not transfer. Sessions remain owned by their classes: the new enrollment gives the student the target class schedule, and shared source sessions are not reassigned.
       security: [{sessionCookie: []}]
       parameters:
         - $ref: '#/components/parameters/XsrfHeader'
@@ -2551,7 +2698,7 @@ paths:
               reference: TRF-1001
               invoice_id: 8
       responses:
-        '201': {description: Payment recorded, receipt generated, and invoice allocation returned. A warnings array may flag a duplicate reference.}
+        '201': {description: 'Payment recorded, receipt generated, and invoice allocation returned. A warnings array may flag a duplicate reference.'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {description: Student or invoice is outside the user's campus scope.}
@@ -2675,6 +2822,78 @@ components:
             status:
               type: string
               enum: [active, inactive]
+    StudentCreateRequest:
+      type: object
+      required: [campus_id, first_name, last_name, date_of_birth, gender, phone]
+      properties:
+        campus_id: {type: [integer, 'null']}
+        first_name: {type: string, maxLength: 120}
+        last_name: {type: string, maxLength: 120}
+        date_of_birth: {type: string, format: date}
+        gender: {type: string, maxLength: 30}
+        phone: {type: string, maxLength: 30}
+        email: {type: [string, 'null'], format: email, maxLength: 255}
+        guardian_name: {type: [string, 'null'], maxLength: 180}
+        guardian_phone: {type: [string, 'null'], maxLength: 30}
+    StudentUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        first_name: {type: string, maxLength: 120}
+        last_name: {type: string, maxLength: 120}
+        date_of_birth: {type: string, format: date}
+        gender: {type: string, maxLength: 30}
+        phone: {type: string, maxLength: 30}
+        email: {type: [string, 'null'], format: email, maxLength: 255}
+        guardian_name: {type: [string, 'null'], maxLength: 180}
+        guardian_phone: {type: [string, 'null'], maxLength: 30}
+    StudentStatusRequest:
+      type: object
+      required: [status, reason, effective_on]
+      properties:
+        status: {type: string, enum: [active, inactive, withdrawn, graduated]}
+        reason: {type: string, maxLength: 1000}
+        effective_on: {type: string, format: date}
+    StudentResourceEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, student_number, name, first_name, last_name, email, phone, date_of_birth, gender, status]
+          properties:
+            id: {type: integer}
+            student_number: {type: string}
+            name: {type: string}
+            first_name: {type: string}
+            last_name: {type: string}
+            email: {type: [string, 'null'], format: email}
+            phone: {type: [string, 'null']}
+            date_of_birth: {type: [string, 'null'], format: date}
+            gender: {type: [string, 'null']}
+            guardian_name: {type: [string, 'null']}
+            guardian_phone: {type: [string, 'null']}
+            campus_id: {type: integer}
+            status: {type: string, enum: [active, inactive, withdrawn, graduated]}
+            enrollments:
+              type: array
+              items: {type: object}
+            classes:
+              type: array
+              items: {type: object}
+    StudentCollectionEnvelope:
+      type: object
+      required: [data, links, meta, status_counts]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentResourceEnvelope/properties/data'
+        links: {type: object}
+        meta: {type: object}
+        status_counts:
+          type: object
+          additionalProperties: {type: integer}
     UserInviteRequest:
       type: object
       required: [first_name, last_name, email, role_ids]

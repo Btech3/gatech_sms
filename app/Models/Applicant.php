@@ -18,6 +18,7 @@ class Applicant extends Model
         'email',
         'phone',
         'date_of_birth',
+        'gender',
         'guardian_name',
         'guardian_phone',
         'campus_id',

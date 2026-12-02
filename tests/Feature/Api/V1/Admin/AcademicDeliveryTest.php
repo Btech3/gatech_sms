@@ -876,6 +876,69 @@ class AcademicDeliveryTest extends TestCase
             ->assertOk();
     }
 
+    #[Group('TC-STU-010-N')]
+    public function test_attendance_cannot_be_marked_or_corrected_for_a_graduated_student(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $administrator = $this->userWithRole('Academy Administrator');
+        $administrator->campuses()->attach($campus->id, ['is_primary' => true]);
+        $room = Room::factory()->create(['campus_id' => $campus->id]);
+        $category = CourseCategory::factory()->create();
+        $course = Course::factory()->create([
+            'category_id' => $category->id,
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $intake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $course->id,
+        ]);
+        $academicClass = $this->classForCourse($campus, $room, $course, $intake, 'GRADUATED-STUDENT');
+        $student = $this->studentForCampus($campus);
+        $student->update(['status' => Student::STATUS_GRADUATED]);
+        ClassEnrollment::query()->create([
+            'class_id' => $academicClass->id,
+            'student_id' => $student->id,
+            'status' => 'enrolled',
+        ]);
+        $session = ScheduledSession::query()->create([
+            'class_id' => $academicClass->id,
+            'room_id' => $room->id,
+            'title' => 'Graduated student session',
+            'starts_at' => now()->subHour(),
+            'ends_at' => now(),
+            'status' => 'scheduled',
+        ]);
+        $attendance = AttendanceRecord::query()->create([
+            'scheduled_session_id' => $session->id,
+            'student_id' => $student->id,
+            'status' => 'present',
+            'marked_by' => $administrator->id,
+            'marked_at' => now()->subHour(),
+            'locked_at' => now(),
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson("/api/v1/admin/scheduled-sessions/{$session->id}/attendance", [
+                'records' => [
+                    ['student_id' => $student->id, 'status' => 'absent'],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['records']);
+
+        $this->actingAs($administrator, 'web')
+            ->patchJson("/api/v1/admin/scheduled-sessions/{$session->id}/attendance/{$attendance->id}", [
+                'status' => 'absent',
+                'reason' => 'Correction requested',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['status']);
+
+        $this->assertSame('present', $attendance->fresh()->status);
+    }
+
     private function classForCourse(Campus $campus, Room $room, Course $course, Intake $intake, string $code): AcademicClass
     {
         return AcademicClass::query()->create([

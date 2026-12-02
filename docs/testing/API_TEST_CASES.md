@@ -64,6 +64,32 @@ Run these steps only against an approved local development database where the ad
 
 The current SQLite feature tests exercise create/review/accept/admit, waitlist/withdrawal, capacity/rejection validation, and the public flag. Only `TC-ADM-001-P`, `TC-ADM-002-P`, and `TC-ADM-004-N` are explicitly attached as workbook groups. The disabled-feature empty-body regression is also covered, but is not assigned a workbook ID because the workbook is unavailable in this workspace. None of these admissions success steps was executed against MySQL.
 
+## Student registry and manual registration (SQLite feature tests; MySQL not verified)
+
+The Student API supports campus-scoped listing, search, student details, direct manual creation, personal-detail updates, and status changes. Direct creation without an application was approved for walk-in and legacy records. A manual Student record is not automatically enrolled in a course; use the existing enrollment workflow with a real course and intake.
+
+1. Sign in as a user with `Students.View` and access to the relevant campus. `GET /api/v1/admin/students` returns active students by default, paginated 25 at a time, with visible status counts. Use `status=all|active|inactive|withdrawn|graduated`, `search` (at least two characters), `course_id`, `class_id`, `sort_by`, `sort_direction`, and `per_page=25|50|100` to filter and sort. Cohort filtering returns `422` until cohort management exists.
+2. Register a walk-in student with `POST /api/v1/admin/students` and `Students.Create`:
+
+   ```json
+   {
+     "campus_id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "date_of_birth": "2000-12-10",
+     "gender": "female",
+     "phone": "+1 555 123 4567",
+     "email": "ada@example.test"
+   }
+   ```
+
+   Expect `201`, a `STU-YYYY-NNNN` student number, Active status, an audit event, and `profile_url`. Email is optional. For a student under 18, guardian name and phone are required. Duplicate email or phone-plus-date-of-birth matches return `409`; an existing-record link is included only when the actor can view that student.
+3. Read the profile with `GET /api/v1/admin/students/{student}`. Update personal details with `PATCH` and `Students.Edit`. Student number, campus, and status are not editable through this endpoint; changed personal fields are recorded in the audit log.
+4. Change status with `PATCH /api/v1/admin/students/{student}/status` and `Students.ChangeStatus`, supplying `status`, `reason`, and `effective_on`. A withdrawal ends active course and class enrollments and sets a finance-review flag. Graduated students cannot have attendance marked or corrected. Reactivating a withdrawn student is blocked until the Academy Head approval workflow exists.
+5. Test campus boundaries by requesting a student assigned to another campus; expect `404`. Requests without the matching permission return `403`.
+
+The feature tests carry `TC-STU-001-P/N`, `TC-STU-002-P`, `TC-STU-003-P/N`, `TC-STU-006-P/N`, and `TC-STU-010-P/N`. The complete PHPUnit suite passes, but import, export, the full profile tabs, documents, cohorts, and student activity timeline are not implemented. These results are SQLite tests only; the new student migrations have not been applied to local MySQL and these routes have not been exercised through authenticated Swagger.
+
 ## Instructor creation (SQLite feature tests; live MySQL request not verified)
 
 The local development schema includes the instructor table, but there is no prepared active administrator account for a live authenticated test. Seed and bootstrap an approved local test administrator before trying this through Postman. Never use production credentials or seed a production database as part of this test.

@@ -35,6 +35,7 @@ class StudentResource extends JsonResource
             'guardian_phone' => $applicant instanceof Applicant ? $applicant->guardian_phone : null,
             'campus_id' => $this->campus_id,
             'status' => $this->status,
+            'updated_at' => $this->updated_at?->toIso8601String(),
             'enrollments' => $this->whenLoaded('enrollments', fn (): array => $this->enrollments
                 ->map(fn ($enrollment): array => [
                     'course_id' => $enrollment->course_id,
@@ -48,8 +49,16 @@ class StudentResource extends JsonResource
                     'class_code' => $enrollment->academicClass?->code,
                     'status' => $enrollment->status,
                 ])->all()),
+            'groups' => $this->whenLoaded('groups', fn (): array => $this->groups
+                ->map(fn ($group): array => [
+                    'id' => $group->id,
+                    'name' => $group->name,
+                    'type' => $group->type,
+                ])->all()),
             $this->mergeWhen($request->user()?->hasPermission('Payments.View') ?? false, [
                 'finance_review_required' => $this->finance_review_required,
+                'has_outstanding_balance' => (bool) $this->getAttribute('has_outstanding_balance'),
+                'outstanding_balance_by_currency' => $this->getAttribute('outstanding_balance_by_currency') ?? [],
             ]),
         ];
     }

@@ -20,6 +20,7 @@ class UpdateStudentRequest extends FormRequest
         $student = $this->route('student');
 
         return [
+            'expected_updated_at' => ['sometimes', 'date'],
             'first_name' => ['sometimes', 'required', 'string', 'max:120'],
             'last_name' => ['sometimes', 'required', 'string', 'max:120'],
             'date_of_birth' => ['sometimes', 'required', 'date', 'before_or_equal:today'],

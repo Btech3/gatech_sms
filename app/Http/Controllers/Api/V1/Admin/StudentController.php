@@ -12,54 +12,49 @@ use App\Models\Student;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Authorization\CampusAccess;
+use App\Services\Finance\InvoiceBalance;
+use App\Services\Students\StudentDirectory;
 use App\Services\Students\StudentNumberGenerator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 class StudentController extends Controller
 {
-    public function index(Request $request, CampusAccess $campusAccess): AnonymousResourceCollection
-    {
+    public function index(
+        Request $request,
+        CampusAccess $campusAccess,
+        InvoiceBalance $invoiceBalance,
+        StudentDirectory $directory,
+    ): AnonymousResourceCollection {
         $filters = $request->validate([
             'status' => ['sometimes', 'string', 'in:all,active,inactive,withdrawn,graduated'],
             'course_id' => ['sometimes', 'integer'],
             'class_id' => ['sometimes', 'integer'],
+            'cohort_id' => ['sometimes', 'integer', 'exists:student_groups,id'],
             'search' => ['sometimes', 'string', 'min:2', 'max:100'],
             'sort_by' => ['sometimes', 'string', 'in:student_number,status,created_at'],
             'sort_direction' => ['sometimes', 'string', 'in:asc,desc'],
             'per_page' => ['sometimes', 'integer', 'in:25,50,100'],
         ]);
-        if ($request->query->has('cohort_id')) {
-            throw ValidationException::withMessages([
-                'cohort_id' => ['Cohort filtering is not available until cohort management is implemented.'],
-            ]);
-        }
         $actor = $this->actor($request);
-        $query = $this->studentQuery($actor, $campusAccess)
-            ->with([
-                'applicant:id,first_name,last_name,email,phone,date_of_birth,gender,guardian_name,guardian_phone',
-                'enrollments.course:id,name',
-                'classEnrollments.academicClass:id,code',
-            ]);
-
-        $this->applyFilters($query, $filters);
-
-        if (($filters['status'] ?? Student::STATUS_ACTIVE) !== 'all') {
-            $query->where('status', $filters['status'] ?? Student::STATUS_ACTIVE);
-        }
+        $query = $directory->queryFor($actor, $campusAccess, $filters);
 
         $query->orderBy(
             $filters['sort_by'] ?? 'created_at',
             $filters['sort_direction'] ?? 'desc',
         )->orderBy('id');
 
-        $statusCounts = $this->studentQuery($actor, $campusAccess)
+        $countFilters = ['status' => 'all'];
+        $countQuery = $directory->queryFor($actor, $campusAccess, $countFilters);
+        $statusCounts = $countQuery
             ->selectRaw('status, COUNT(*) AS aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
@@ -68,9 +63,16 @@ class StudentController extends Controller
             ->mapWithKeys(fn (string $status): array => [$status => (int) ($statusCounts[$status] ?? 0)])
             ->prepend((int) $statusCounts->sum(), 'all');
 
-        return StudentResource::collection(
-            $query->paginate($filters['per_page'] ?? 25),
-        )->additional(['status_counts' => $statusCounts]);
+        $students = $query->paginate($filters['per_page'] ?? 25);
+        if ($actor->hasPermission('Payments.View')) {
+            $balances = $invoiceBalance->amountsByStudent($students->getCollection()->modelKeys());
+            $students->getCollection()->each(function (Student $student) use ($balances): void {
+                $student->setAttribute('outstanding_balance_by_currency', $balances->get($student->id, []));
+                $student->setAttribute('has_outstanding_balance', $balances->has($student->id));
+            });
+        }
+
+        return StudentResource::collection($students)->additional(['status_counts' => $statusCounts]);
     }
 
     public function store(
@@ -149,6 +151,7 @@ class StudentController extends Controller
         Request $request,
         Student $student,
         CampusAccess $campusAccess,
+        InvoiceBalance $invoiceBalance,
     ): StudentResource {
         $actor = $this->actor($request);
         $student = $this->studentQuery($actor, $campusAccess)
@@ -156,9 +159,20 @@ class StudentController extends Controller
                 'applicant',
                 'enrollments.course:id,name',
                 'classEnrollments.academicClass:id,code',
+                'groups' => fn (BelongsToMany $groups) => $groups
+                    ->wherePivotNull('left_at')
+                    ->whereNull('student_groups.archived_at'),
             ])
             ->whereKey($student->id)
             ->firstOrFail();
+
+        if ($actor->hasPermission('Payments.View')) {
+            $balances = $invoiceBalance->amountsByCurrency(
+                $invoiceBalance->outstandingInvoices()->where('student_id', $student->id),
+            );
+            $student->setAttribute('outstanding_balance_by_currency', $balances->all());
+            $student->setAttribute('has_outstanding_balance', $balances->isNotEmpty());
+        }
 
         return new StudentResource($student);
     }
@@ -171,13 +185,25 @@ class StudentController extends Controller
     ): StudentResource {
         $actor = $this->actor($request);
         $attributes = $request->validated();
+        $expectedUpdatedAt = isset($attributes['expected_updated_at'])
+            ? Carbon::parse($attributes['expected_updated_at'])
+            : null;
+        unset($attributes['expected_updated_at']);
 
-        $student = DB::transaction(function () use ($student, $actor, $campusAccess, $auditLogger, $attributes, $request): Student {
+        $student = DB::transaction(function () use ($student, $actor, $campusAccess, $auditLogger, $attributes, $expectedUpdatedAt, $request): Student {
             $student = $this->studentQuery($actor, $campusAccess)
                 ->with('applicant')
                 ->whereKey($student->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+            if ($expectedUpdatedAt === null) {
+                throw ValidationException::withMessages([
+                    'expected_updated_at' => ['Reload the student profile before saving changes.'],
+                ]);
+            }
+            if (! $student->updated_at?->equalTo($expectedUpdatedAt)) {
+                abort(409, 'This student was updated by another user. Reload the profile and try again.');
+            }
             $applicant = $student->applicant;
             $before = [];
 
@@ -190,6 +216,7 @@ class StudentController extends Controller
 
             if ($changes !== []) {
                 $applicant->save();
+                $student->touch();
                 $auditLogger->record(
                     $actor,
                     'Students',
@@ -265,6 +292,7 @@ class StudentController extends Controller
                     ->get();
 
                 foreach ($classEnrollments as $classEnrollment) {
+                    $fromClassStatus = $classEnrollment->status;
                     $classEnrollment->update([
                         'status' => 'withdrawn',
                         'reason' => $attributes['reason'],
@@ -275,7 +303,7 @@ class StudentController extends Controller
                     ClassEnrollmentHistory::query()->create([
                         'class_enrollment_id' => $classEnrollment->id,
                         'action' => 'withdrawn',
-                        'from_status' => 'active',
+                        'from_status' => $fromClassStatus,
                         'to_status' => 'withdrawn',
                         'reason' => $attributes['reason'],
                         'changed_by' => $actor->id,
@@ -309,56 +337,6 @@ class StudentController extends Controller
         });
 
         return new StudentResource($student);
-    }
-
-    /**
-     * @param  array<string, mixed>  $filters
-     */
-    private function applyFilters(Builder $query, array $filters): void
-    {
-        if (isset($filters['course_id'])) {
-            $query->whereHas('enrollments', fn (Builder $enrollments): Builder => $enrollments
-                ->where('course_id', $filters['course_id'])
-                ->where('status', 'active'));
-        }
-
-        if (isset($filters['class_id'])) {
-            $query->whereHas('classEnrollments', fn (Builder $enrollments): Builder => $enrollments
-                ->where('class_id', $filters['class_id'])
-                ->where('status', 'enrolled'));
-        }
-
-        if (isset($filters['search'])) {
-            $this->applySearch($query, $filters['search']);
-        }
-    }
-
-    private function applySearch(Builder $query, string $search): void
-    {
-        $pattern = '%'.mb_strtolower(trim($search)).'%';
-        $nameParts = preg_split('/\s+/', trim($search), 3) ?: [];
-
-        $query->where(function (Builder $students) use ($pattern, $nameParts): void {
-            $students->whereRaw('LOWER(student_number) LIKE ?', [$pattern])
-                ->orWhereHas('applicant', function (Builder $applicants) use ($pattern, $nameParts): void {
-                    $applicants->whereRaw('LOWER(first_name) LIKE ?', [$pattern])
-                        ->orWhereRaw('LOWER(last_name) LIKE ?', [$pattern])
-                        ->orWhereRaw('LOWER(COALESCE(email, \'\')) LIKE ?', [$pattern])
-                        ->orWhereRaw('LOWER(phone) LIKE ?', [$pattern]);
-
-                    if (count($nameParts) >= 2) {
-                        $firstName = '%'.mb_strtolower($nameParts[0]).'%';
-                        $lastName = '%'.mb_strtolower($nameParts[1]).'%';
-                        $applicants->orWhere(function (Builder $names) use ($firstName, $lastName): void {
-                            $names->whereRaw('LOWER(first_name) LIKE ?', [$firstName])
-                                ->whereRaw('LOWER(last_name) LIKE ?', [$lastName]);
-                        })->orWhere(function (Builder $names) use ($firstName, $lastName): void {
-                            $names->whereRaw('LOWER(first_name) LIKE ?', [$lastName])
-                                ->whereRaw('LOWER(last_name) LIKE ?', [$firstName]);
-                        });
-                    }
-                });
-        });
     }
 
     /**

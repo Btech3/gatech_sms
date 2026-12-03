@@ -18,6 +18,7 @@ class DecideApplicationRequest extends FormRequest
             'decision' => ['required', 'string', Rule::in(['accept', 'reject', 'waitlist'])],
             'reason' => ['required_if:decision,reject', 'nullable', 'string', 'max:1000'],
             'waitlist_expires_at' => ['required_if:decision,waitlist', 'nullable', 'date', 'after:now'],
+            'prerequisite_override_reason' => ['sometimes', 'nullable', 'string', 'max:1000'],
         ];
     }
 }

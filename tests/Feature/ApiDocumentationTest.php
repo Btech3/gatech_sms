@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Support\Facades\File;
+use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
 final class ApiDocumentationTest extends TestCase
@@ -28,6 +29,8 @@ final class ApiDocumentationTest extends TestCase
             ->assertHeader('Content-Disposition', 'inline; filename="openapi.yaml"');
 
         $this->assertStringContainsString('openapi: 3.1.0', $spec);
+        $parsedSpec = Yaml::parse($spec);
+        $this->assertSame('3.1.0', $parsedSpec['openapi']);
 
         foreach (app('router')->getRoutes() as $route) {
             if (

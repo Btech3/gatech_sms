@@ -100,7 +100,7 @@ class StudentManagementTest extends TestCase
     }
 
     #[Group('TC-STU-001-N')]
-    public function test_rejects_cohort_filtering_until_cohort_management_exists(): void
+    public function test_rejects_filtering_by_a_cohort_that_does_not_exist(): void
     {
         $this->seed(RolePermissionSeeder::class);
         $campus = Campus::factory()->create();
@@ -126,11 +126,36 @@ class StudentManagementTest extends TestCase
             ->getJson('/api/v1/admin/students')
             ->assertForbidden();
 
+        $student = $this->student($campus);
+        $this->actingAs($user, 'web')
+            ->getJson("/api/v1/admin/students/{$student->id}")
+            ->assertForbidden();
+
         $this->actingAs($user, 'web')
             ->postJson('/api/v1/admin/students', $this->studentPayload($campus))
             ->assertForbidden();
 
-        $this->assertDatabaseCount('students', 0);
+        $this->assertDatabaseCount('students', 1);
+    }
+
+    #[Group('TC-STU-006-P')]
+    public function test_returns_the_campus_scoped_student_profile_with_groups(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+        $student = $this->student($campus, [
+            'first_name' => 'Ada',
+            'last_name' => 'Lovelace',
+        ]);
+
+        $this->actingAs($registrar, 'web')
+            ->getJson("/api/v1/admin/students/{$student->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $student->id)
+            ->assertJsonPath('data.student_number', $student->student_number)
+            ->assertJsonPath('data.name', 'Ada Lovelace')
+            ->assertJsonPath('data.groups', []);
     }
 
     #[Group('TC-STU-002-P')]
@@ -304,6 +329,7 @@ class StudentManagementTest extends TestCase
 
         $this->actingAs($registrar, 'web')
             ->patchJson("/api/v1/admin/students/{$student->id}", [
+                'expected_updated_at' => $student->updated_at->toIso8601String(),
                 'phone' => '+1 555 222 3344',
             ])
             ->assertOk()
@@ -324,6 +350,86 @@ class StudentManagementTest extends TestCase
         $this->assertSame('08012345678', $auditLog->before_values['phone']);
         $this->assertSame('+1 555 222 3344', $auditLog->after_values['phone']);
         $this->assertSame('+1 555 222 3344', $student->fresh()->applicant->phone);
+    }
+
+    #[Group('TC-STU-006-N')]
+    public function test_rejects_a_stale_personal_data_update_without_writing_changes(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+        $student = $this->student($campus, ['phone' => '08012345678']);
+        $expectedUpdatedAt = $student->updated_at->toIso8601String();
+        $this->travel(1)->seconds();
+        $student->touch();
+
+        $this->actingAs($registrar, 'web')
+            ->patchJson("/api/v1/admin/students/{$student->id}", [
+                'expected_updated_at' => $expectedUpdatedAt,
+                'phone' => '+1 555 222 3344',
+            ])
+            ->assertConflict();
+
+        $this->assertSame('08012345678', $student->fresh()->applicant->phone);
+        $this->assertDatabaseMissing('audit_logs', [
+            'module' => 'Students',
+            'action' => 'updated',
+            'entity_type' => 'student',
+            'entity_id' => $student->id,
+        ]);
+    }
+
+    #[Group('TC-STU-006-N')]
+    public function test_successful_profile_edit_invalidates_the_previous_concurrency_timestamp(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+        $student = $this->student($campus, ['phone' => '08012345678']);
+        $previousUpdatedAt = $student->updated_at->toIso8601String();
+        $this->travel(1)->seconds();
+
+        $this->actingAs($registrar, 'web')
+            ->patchJson("/api/v1/admin/students/{$student->id}", [
+                'expected_updated_at' => $previousUpdatedAt,
+                'phone' => '+1 555 222 3344',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.phone', '+1 555 222 3344')
+            ->assertJsonPath('data.updated_at', now()->toIso8601String());
+
+        $this->actingAs($registrar, 'web')
+            ->patchJson("/api/v1/admin/students/{$student->id}", [
+                'expected_updated_at' => $previousUpdatedAt,
+                'phone' => '+1 555 333 4455',
+            ])
+            ->assertConflict();
+
+        $this->assertSame('+1 555 222 3344', $student->fresh()->applicant->phone);
+    }
+
+    #[Group('TC-STU-006-N')]
+    public function test_requires_expected_updated_at_before_updating_student_details(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+        $student = $this->student($campus, ['phone' => '08012345678']);
+
+        $this->actingAs($registrar, 'web')
+            ->patchJson("/api/v1/admin/students/{$student->id}", [
+                'phone' => '+1 555 222 3344',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['expected_updated_at']);
+
+        $this->assertSame('08012345678', $student->fresh()->applicant->phone);
+        $this->assertDatabaseMissing('audit_logs', [
+            'module' => 'Students',
+            'action' => 'updated',
+            'entity_type' => 'student',
+            'entity_id' => $student->id,
+        ]);
     }
 
     #[Group('TC-STU-006-N')]

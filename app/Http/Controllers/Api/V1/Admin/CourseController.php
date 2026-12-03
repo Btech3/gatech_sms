@@ -7,6 +7,7 @@ use App\Models\Course;
 use App\Models\CourseCategory;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
+use App\Services\Finance\CourseFeeQuote;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -72,7 +73,7 @@ class CourseController extends Controller
         return response()->json(null, 204);
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, CourseFeeQuote $courseFeeQuote): JsonResponse
     {
         $query = Course::query()->with(['category:id,name', 'department:id,name']);
 
@@ -90,8 +91,17 @@ class CourseController extends Controller
             });
         }
 
+        $courses = $query->withCount([
+            'classes',
+            'classes as active_classes_count' => fn ($classes) => $classes->where('status', 'active'),
+        ])->orderBy('name')->paginate($request->integer('per_page', 50));
+        $feeQuotes = $courseFeeQuote->forCourses($courses->getCollection());
+        $courses->getCollection()->each(function (Course $course) use ($feeQuotes): void {
+            $this->addFeeOverview($course, $feeQuotes->get($course->id));
+        });
+
         return response()->json([
-            'data' => $query->orderBy('name')->paginate($request->integer('per_page', 50)),
+            'data' => $courses,
         ]);
     }
 
@@ -111,6 +121,9 @@ class CourseController extends Controller
         ]);
         $validated['status'] = 'draft';
         $validated['is_active'] = false;
+        $duplicateNameWarning = Course::query()
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($validated['name'])])
+            ->exists();
 
         $course = DB::transaction(function () use ($validated, $request, $auditLogger): Course {
             $course = Course::query()->create($validated);
@@ -119,17 +132,26 @@ class CourseController extends Controller
             return $course;
         });
 
-        return response()->json(['data' => $course->load('category')], 201);
+        return response()->json([
+            'data' => $course->load('category'),
+            'duplicate_course_name_warning' => $duplicateNameWarning,
+        ], 201);
     }
 
-    public function show(Course $course): JsonResponse
+    public function show(Course $course, CourseFeeQuote $courseFeeQuote): JsonResponse
     {
-        return response()->json([
-            'data' => $course->load([
-                'category:id,name',
-                'department:id,name',
-            ])->loadCount(['classes', 'intakes']),
+        $course->load([
+            'category:id,name',
+            'department:id,name',
+        ])->loadCount([
+            'classes',
+            'classes as active_classes_count' => fn ($classes) => $classes->where('status', 'active'),
+            'intakes',
         ]);
+
+        $this->addFeeOverview($course, $courseFeeQuote->forCourse($course, null));
+
+        return response()->json(['data' => $course]);
     }
 
     public function update(Request $request, Course $course, AuditLogger $auditLogger): JsonResponse
@@ -148,7 +170,9 @@ class CourseController extends Controller
             'confirm_impact' => ['sometimes', 'boolean'],
         ]);
 
-        if (($validated['duration_months'] ?? null) !== null || ($validated['default_capacity'] ?? null) !== null) {
+        if (isset($validated['duration_value'])
+            || isset($validated['duration_unit'])
+            || isset($validated['default_capacity'])) {
             $activeClasses = $course->classes()->whereIn('status', ['draft', 'upcoming', 'active'])->count();
             if ($activeClasses > 0 && ($validated['confirm_impact'] ?? false) !== true) {
                 throw ValidationException::withMessages([
@@ -217,15 +241,24 @@ class CourseController extends Controller
     public function fees(Request $request, Course $course, AuditLogger $auditLogger): JsonResponse
     {
         $validated = $request->validate([
-            'intake_id' => ['nullable', 'integer', 'exists:intakes,id'],
+            'intake_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('intakes', 'id')->where('course_id', $course->id),
+            ],
+            'effective_on' => ['required', 'date'],
             'currency' => ['required', 'string', 'size:3'],
             'components' => ['required', 'array', 'min:1'],
             'components.*.name' => ['required', 'string', 'max:80'],
-            'components.*.amount' => ['required', 'numeric', 'min:0'],
+            'components.*.amount' => ['required', 'numeric', 'decimal:0,2', 'min:0'],
             'components.*.is_mandatory' => ['sometimes', 'boolean'],
         ]);
 
-        $total = collect($validated['components'])->sum(fn (array $component): float => (float) $component['amount']);
+        $totalCents = array_sum(array_map(
+            fn (array $component): int => (int) round((float) $component['amount'] * 100),
+            $validated['components'],
+        ));
+        $total = number_format($totalCents / 100, 2, '.', '');
         $version = DB::transaction(function () use ($validated, $total, $course, $request, $auditLogger): array {
             $course = Course::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
             $existing = DB::table('course_fee_versions')
@@ -239,6 +272,7 @@ class CourseController extends Controller
                 'version' => ((int) ($existing ?? 0)) + 1,
                 'currency' => $validated['currency'],
                 'total_amount' => $total,
+                'effective_on' => $validated['effective_on'],
                 'changed_by' => $actor->id,
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -253,9 +287,14 @@ class CourseController extends Controller
                     'updated_at' => now(),
                 ]);
             }
-            $auditLogger->record($actor, 'Courses', 'fees_versioned', 'course', $course->id, afterValues: ['fee_version_id' => $versionId, 'total_amount' => $total], request: $request);
+            $auditLogger->record($actor, 'Courses', 'fees_versioned', 'course', $course->id, afterValues: ['fee_version_id' => $versionId, 'total_amount' => $total, 'effective_on' => $validated['effective_on']], request: $request);
 
-            return ['id' => $versionId, 'version' => ((int) ($existing ?? 0)) + 1, 'total_amount' => $total];
+            return [
+                'id' => $versionId,
+                'version' => ((int) ($existing ?? 0)) + 1,
+                'total_amount' => $total,
+                'effective_on' => $validated['effective_on'],
+            ];
         });
 
         return response()->json(['data' => $version], 201);
@@ -332,6 +371,16 @@ class CourseController extends Controller
         }
 
         return false;
+    }
+
+    /**
+     * @param  array{fee_version_id: int|null, currency: string, total_amount: string, total_cents: int, lines: list<array{name: string, amount: string}>}|null  $feeQuote
+     */
+    private function addFeeOverview(Course $course, ?array $feeQuote): void
+    {
+        $course->setAttribute('total_fee', $feeQuote['total_amount'] ?? null);
+        $course->setAttribute('fee_currency', $feeQuote['currency'] ?? $course->currency);
+        $course->setAttribute('fee_components', $feeQuote['lines'] ?? []);
     }
 
     private function actor(Request $request): User

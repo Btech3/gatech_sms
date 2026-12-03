@@ -59,6 +59,19 @@ class AcademicDeliveryTest extends TestCase
             ->assertCreated();
 
         $course = Course::query()->findOrFail($courseResponse->json('data.id'));
+        $duplicateNameResponse = $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/courses', [
+                'category_id' => $category['id'],
+                'code' => 'DA-102',
+                'name' => 'data ANALYTICS',
+                'duration_value' => 12,
+                'duration_unit' => 'months',
+                'delivery_mode' => 'onsite',
+                'default_capacity' => 25,
+            ])
+            ->assertCreated();
+        $this->assertTrue($duplicateNameResponse->json('duplicate_course_name_warning'));
+
         $this->actingAs($administrator, 'web')
             ->postJson("/api/v1/admin/courses/{$course->id}/publish")
             ->assertOk()
@@ -76,6 +89,195 @@ class AcademicDeliveryTest extends TestCase
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['code']);
+    }
+
+    #[Group('TC-CRS-005-P')]
+    #[Group('TC-CRS-005-N')]
+    public function test_course_duration_changes_with_active_classes_require_impact_confirmation(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $course = Course::factory()->create(['duration_value' => 12, 'duration_unit' => 'months']);
+        AcademicClass::factory()->create([
+            'course_id' => $course->id,
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->patchJson("/api/v1/admin/courses/{$course->id}", ['duration_value' => 18])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['confirm_impact']);
+        $this->assertSame(12, $course->fresh()->duration_value);
+
+        $this->actingAs($administrator, 'web')
+            ->patchJson("/api/v1/admin/courses/{$course->id}", [
+                'duration_value' => 18,
+                'confirm_impact' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.duration_value', 18);
+    }
+
+    #[Group('TC-CRS-002-P')]
+    #[Group('TC-CRS-002-N')]
+    public function test_fee_versions_require_effective_dates_and_matching_intakes(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $course = Course::factory()->create();
+        $otherCourseIntake = Intake::factory()->create();
+
+        $this->actingAs($administrator, 'web')
+            ->putJson("/api/v1/admin/courses/{$course->id}/fees", [
+                'intake_id' => $otherCourseIntake->id,
+                'effective_on' => today()->toDateString(),
+                'currency' => 'USD',
+                'components' => [['name' => 'Tuition', 'amount' => 100]],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['intake_id']);
+
+        $this->actingAs($administrator, 'web')
+            ->putJson("/api/v1/admin/courses/{$course->id}/fees", [
+                'currency' => 'USD',
+                'components' => [['name' => 'Tuition', 'amount' => 100]],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['effective_on']);
+
+        $this->actingAs($administrator, 'web')
+            ->putJson("/api/v1/admin/courses/{$course->id}/fees", [
+                'effective_on' => today()->toDateString(),
+                'currency' => 'USD',
+                'components' => [['name' => 'Tuition', 'amount' => 100]],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.effective_on', today()->toDateString());
+    }
+
+    #[Group('TC-CRS-004-P')]
+    public function test_course_detail_returns_active_class_count_and_effective_mandatory_fee_total(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $course = Course::factory()->create(['currency' => 'USD']);
+        AcademicClass::factory()->create([
+            'course_id' => $course->id,
+            'status' => 'active',
+        ]);
+        AcademicClass::factory()->create([
+            'course_id' => $course->id,
+            'status' => 'completed',
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->putJson("/api/v1/admin/courses/{$course->id}/fees", [
+                'effective_on' => today()->toDateString(),
+                'currency' => 'USD',
+                'components' => [
+                    ['name' => 'Tuition', 'amount' => 150, 'is_mandatory' => true],
+                    ['name' => 'Registration', 'amount' => 25, 'is_mandatory' => true],
+                    ['name' => 'Optional materials', 'amount' => 50, 'is_mandatory' => false],
+                ],
+            ])
+            ->assertCreated();
+
+        $this->actingAs($administrator, 'web')
+            ->getJson("/api/v1/admin/courses?search={$course->code}")
+            ->assertOk()
+            ->assertJsonPath('data.data.0.code', $course->code)
+            ->assertJsonPath('data.data.0.classes_count', 2)
+            ->assertJsonPath('data.data.0.active_classes_count', 1)
+            ->assertJsonPath('data.data.0.total_fee', '175.00')
+            ->assertJsonPath('data.data.0.fee_currency', 'USD');
+
+        $this->actingAs($administrator, 'web')
+            ->getJson("/api/v1/admin/courses/{$course->id}")
+            ->assertOk()
+            ->assertJsonPath('data.classes_count', 2)
+            ->assertJsonPath('data.active_classes_count', 1)
+            ->assertJsonPath('data.total_fee', '175.00')
+            ->assertJsonPath('data.fee_currency', 'USD')
+            ->assertJsonPath('data.fee_components.0.name', 'Tuition')
+            ->assertJsonPath('data.fee_components.1.amount', '25.00');
+    }
+
+    #[Group('TC-CRS-004-N')]
+    public function test_course_catalogue_search_returns_no_results_when_nothing_matches(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        Course::factory()->create(['code' => 'DA-101', 'name' => 'Data Analytics']);
+
+        $this->actingAs($administrator, 'web')
+            ->getJson('/api/v1/admin/courses?search=zzzz')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.data');
+    }
+
+    #[Group('TC-CRS-003-P')]
+    #[Group('TC-CRS-003-N')]
+    public function test_class_enrollment_requires_a_permission_and_reason_to_override_hard_prerequisites(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $campus = Campus::factory()->create();
+        $course = Course::factory()->create();
+        $requiredCourse = Course::factory()->create();
+        $course->prerequisites()->create([
+            'prerequisite_course_id' => $requiredCourse->id,
+            'severity' => 'hard',
+        ]);
+        $intake = Intake::factory()->create([
+            'campus_id' => $campus->id,
+            'course_id' => $course->id,
+        ]);
+        $room = Room::factory()->create(['campus_id' => $campus->id]);
+        $academicClass = $this->classForCourse($campus, $room, $course, $intake, 'PREREQUISITE-OVERRIDE');
+        $student = $this->studentForCampus($campus);
+        Enrollment::query()->create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'intake_id' => $intake->id,
+            'status' => 'active',
+        ]);
+
+        $administrator->roles()->firstOrFail()->permissions()->detach(
+            Permission::query()->where('name', 'Courses.OverridePrerequisites')->firstOrFail()->id,
+        );
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/class-enrollments', [
+                'class_id' => $academicClass->id,
+                'student_id' => $student->id,
+                'prerequisite_override_reason' => 'Approved equivalency.',
+            ])
+            ->assertForbidden();
+
+        $administrator->roles()->firstOrFail()->permissions()->attach(
+            Permission::query()->where('name', 'Courses.OverridePrerequisites')->firstOrFail()->id,
+        );
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/class-enrollments', [
+                'class_id' => $academicClass->id,
+                'student_id' => $student->id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['student_id']);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/class-enrollments', [
+                'class_id' => $academicClass->id,
+                'student_id' => $student->id,
+                'prerequisite_override_reason' => 'Approved equivalency.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('prerequisite_override_used', true);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'entity_type' => 'class_enrollment',
+            'action' => 'enrolled',
+            'after_values->prerequisite_override_reason' => 'Approved equivalency.',
+        ]);
     }
 
     #[Group('TC-CLS-001-P')]

@@ -10,6 +10,7 @@ use App\Models\Student;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Authorization\CampusAccess;
+use App\Services\Finance\InvoiceBalance;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -44,8 +45,12 @@ class FinanceController extends Controller
         return response()->json(['data' => $query->latest('received_at')->paginate($request->integer('per_page', 50))]);
     }
 
-    public function recordPayment(Request $request, AuditLogger $auditLogger, CampusAccess $campusAccess): JsonResponse
-    {
+    public function recordPayment(
+        Request $request,
+        AuditLogger $auditLogger,
+        CampusAccess $campusAccess,
+        InvoiceBalance $invoiceBalance,
+    ): JsonResponse {
         $validated = $request->validate([
             'student_id' => ['required', 'integer', 'exists:students,id'],
             'amount' => ['required', 'numeric', 'gt:0'],
@@ -89,15 +94,15 @@ class FinanceController extends Controller
             $campusAccess->findFor($actor, $student->campus_id);
         }
 
-        $result = DB::transaction(function () use ($validated, $method, $paymentDate, $actor, $auditLogger, $request): array {
-            $invoiceQuery = Invoice::query()
+        $result = DB::transaction(function () use ($validated, $method, $paymentDate, $actor, $auditLogger, $request, $invoiceBalance): array {
+            $invoiceQuery = $invoiceBalance->outstandingInvoices()
                 ->where('student_id', $validated['student_id'])
                 ->where('currency', $validated['currency'])
-                ->whereIn('status', ['issued', 'partial']);
+                ->whereRaw('paid_amount < total_amount');
             if (! empty($validated['invoice_id'])) {
                 $invoiceQuery->whereKey($validated['invoice_id']);
             }
-            $invoices = $invoiceQuery->whereRaw('paid_amount < total_amount')->orderBy('issued_at')->lockForUpdate()->get();
+            $invoices = $invoiceQuery->orderBy('issued_at')->lockForUpdate()->get();
             if ($invoices->isEmpty()) {
                 throw ValidationException::withMessages([
                     'invoice_id' => ['No matching unpaid invoice exists for this student and currency.'],

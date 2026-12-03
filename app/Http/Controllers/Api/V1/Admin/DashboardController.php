@@ -7,19 +7,22 @@ use App\Models\AcademicClass;
 use App\Models\AcademicSession;
 use App\Models\Application;
 use App\Models\AttendanceRecord;
-use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\ScheduledSession;
 use App\Models\Student;
 use App\Models\User;
 use App\Services\Authorization\CampusAccess;
+use App\Services\Finance\InvoiceBalance;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    public function show(Request $request, CampusAccess $campusAccess): JsonResponse
-    {
+    public function show(
+        Request $request,
+        CampusAccess $campusAccess,
+        InvoiceBalance $invoiceBalance,
+    ): JsonResponse {
         $today = now()->toDateString();
         $actor = $request->user();
         abort_unless($actor instanceof User, 401);
@@ -116,14 +119,11 @@ class DashboardController extends Controller
             ];
         }
         if ($actor->hasPermission('Payments.View')) {
-            $invoiceQuery = Invoice::query()->where($invoiceScope);
-            $data['kpis']['outstanding_invoices'] = (clone $invoiceQuery)->whereIn('status', ['issued', 'partial'])->count();
+            $invoiceQuery = $invoiceBalance->outstandingInvoices()->where($invoiceScope);
+            $data['kpis']['outstanding_invoices'] = (clone $invoiceQuery)->count();
             $data['payments'] = [
                 'received_total' => (float) Payment::query()->where($paymentScope)->where('status', 'completed')->sum('amount'),
-                'outstanding_total' => (float) (clone $invoiceQuery)
-                    ->whereIn('status', ['issued', 'partial'])
-                    ->selectRaw('COALESCE(SUM(total_amount - paid_amount), 0) as balance')
-                    ->value('balance'),
+                'outstanding_total' => $invoiceBalance->amount(clone $invoiceQuery),
             ];
         }
 

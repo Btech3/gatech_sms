@@ -33,6 +33,7 @@ class RolePermissionSeeder extends Seeder
             'Courses.Edit',
             'Courses.Manage',
             'Courses.ManageFees',
+            'Courses.OverridePrerequisites',
             'Courses.View',
             'Dashboard.View',
             'Documents.Manage',
@@ -135,6 +136,7 @@ class RolePermissionSeeder extends Seeder
                 'Academy Administrator' => [
                     'Dashboard.View',
                     'Courses.View', 'Courses.Create', 'Courses.Edit', 'Courses.Manage',
+                    'Courses.OverridePrerequisites',
                     'Classes.View', 'Classes.Create', 'Classes.Edit',
                     'Schedule.View', 'Schedule.Create', 'Schedule.Edit', 'Schedule.Cancel',
                     'Attendance.Mark', 'Attendance.Correct', 'Attendance.Export',

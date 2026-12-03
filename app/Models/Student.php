@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Student extends Model
@@ -57,5 +58,17 @@ class Student extends Model
     public function classEnrollments(): HasMany
     {
         return $this->hasMany(ClassEnrollment::class);
+    }
+
+    public function groups(): BelongsToMany
+    {
+        return $this->belongsToMany(StudentGroup::class, 'student_group_memberships')
+            ->withPivot(['added_by', 'removed_by', 'joined_at', 'left_at'])
+            ->withTimestamps();
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(StudentDocument::class);
     }
 }

@@ -8,12 +8,15 @@ use App\Models\Application;
 use App\Models\ApplicationStatusHistory;
 use App\Models\Enrollment;
 use App\Models\Intake;
+use App\Models\Invoice;
 use App\Models\Student;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
+use App\Services\Finance\CourseFeeQuote;
 use App\Services\Students\StudentNumberGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ApplicationService
@@ -21,6 +24,7 @@ class ApplicationService
     public function __construct(
         private readonly AuditLogger $auditLogger,
         private readonly StudentNumberGenerator $studentNumbers,
+        private readonly CourseFeeQuote $feeQuotes,
     ) {}
 
     public function create(
@@ -150,15 +154,13 @@ class ApplicationService
                     Application::STATUS_WITHDRAWN,
                 ],
                 Application::STATUS_ACCEPTED => [Application::STATUS_ADMITTED, Application::STATUS_WITHDRAWN],
-                Application::STATUS_REJECTED => [],
+                Application::STATUS_REJECTED => [Application::STATUS_UNDER_REVIEW],
                 Application::STATUS_WITHDRAWN => [],
                 Application::STATUS_ADMITTED => [],
             ];
 
             if (! in_array($toStatus, $allowed[$fromStatus] ?? [], true)) {
-                throw ValidationException::withMessages([
-                    'status' => ["A {$fromStatus} application cannot transition to {$toStatus}."],
-                ]);
+                abort(409, "A {$fromStatus} application cannot transition to {$toStatus}.");
             }
 
             $application->forceFill([
@@ -198,6 +200,12 @@ class ApplicationService
                     'status' => ['Only accepted applications can be admitted.'],
                 ]);
             }
+            $course = $application->course;
+            if ($course === null) {
+                throw ValidationException::withMessages([
+                    'course_id' => ['An application must have a course before the applicant can be admitted.'],
+                ]);
+            }
 
             $student = Student::query()->firstOrCreate(
                 ['applicant_id' => $application->applicant_id],
@@ -216,14 +224,33 @@ class ApplicationService
                 'status' => 'active',
             ]);
 
-            $letter = AdmissionLetter::query()->firstOrCreate(
-                ['application_id' => $application->id],
-                [
+            $feeQuote = $this->feeQuotes->forCourse($course, $application->intake_id);
+            $invoice = null;
+            if ($feeQuote !== null && ($feeQuote['fee_version_id'] === null || ! Invoice::query()
+                ->where('student_id', $student->id)
+                ->where('fee_version_id', $feeQuote['fee_version_id'])
+                ->whereNull('voided_at')
+                ->exists())) {
+                $invoice = Invoice::query()->create([
+                    'invoice_number' => 'INV-'.now()->format('Y').'-'.Str::upper((string) Str::ulid()),
                     'student_id' => $student->id,
-                    'letter_number' => $this->nextLetterNumber(),
+                    'fee_version_id' => $feeQuote['fee_version_id'],
+                    'currency' => $feeQuote['currency'],
+                    'total_amount' => $feeQuote['total_amount'],
+                    'paid_amount' => 0,
+                    'status' => 'issued',
                     'issued_at' => now(),
-                ],
-            );
+                    'created_by' => $actor->id,
+                ]);
+                foreach ($feeQuote['lines'] as $line) {
+                    $invoice->lines()->create([
+                        'description' => $line['name'],
+                        'amount' => $line['amount'],
+                    ]);
+                }
+            }
+
+            $letter = $this->findOrIssueLetter($application, $student);
 
             $this->changeStatus($application, Application::STATUS_ADMITTED, $actor, 'Admitted to student record', $request);
             $this->auditLogger->record(
@@ -236,12 +263,47 @@ class ApplicationService
                     'student_id' => $student->id,
                     'student_number' => $student->student_number,
                     'letter_number' => $letter->letter_number,
+                    'invoice_id' => $invoice?->id,
                 ],
                 request: $request,
             );
 
-            return [$student, $letter];
+            return [$student, $letter, $invoice];
         });
+    }
+
+    public function issueLetter(Application $application): AdmissionLetter
+    {
+        return DB::transaction(function () use ($application): AdmissionLetter {
+            $lockedApplication = Application::query()->whereKey($application->id)->lockForUpdate()->firstOrFail();
+            if (! in_array($lockedApplication->status, [Application::STATUS_ACCEPTED, Application::STATUS_ADMITTED], true)) {
+                throw ValidationException::withMessages([
+                    'application' => ['An admission letter is available only for accepted or admitted applications.'],
+                ]);
+            }
+
+            $student = Applicant::query()->whereKey($lockedApplication->applicant_id)->firstOrFail()->student;
+
+            return $this->findOrIssueLetter($lockedApplication, $student);
+        });
+    }
+
+    private function findOrIssueLetter(Application $application, ?Student $student): AdmissionLetter
+    {
+        $letter = AdmissionLetter::query()->firstOrCreate(
+            ['application_id' => $application->id],
+            [
+                'student_id' => $student?->id,
+                'letter_number' => $this->nextLetterNumber(),
+                'issued_at' => now(),
+            ],
+        );
+
+        if ($student !== null && $letter->student_id !== $student->id) {
+            $letter->forceFill(['student_id' => $student->id])->save();
+        }
+
+        return $letter;
     }
 
     private function recordStatus(

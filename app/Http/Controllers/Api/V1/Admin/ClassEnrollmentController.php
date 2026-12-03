@@ -10,8 +10,10 @@ use App\Models\Enrollment;
 use App\Models\Invoice;
 use App\Models\Student;
 use App\Models\User;
+use App\Services\Admissions\CoursePrerequisiteEligibility;
 use App\Services\Audit\AuditLogger;
 use App\Services\Authorization\CampusAccess;
+use App\Services\Finance\CourseFeeQuote;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,14 +22,21 @@ use Illuminate\Validation\ValidationException;
 
 class ClassEnrollmentController extends Controller
 {
-    public function store(Request $request, CampusAccess $campusAccess, AuditLogger $auditLogger): JsonResponse
-    {
+    public function __construct(private readonly CourseFeeQuote $feeQuotes) {}
+
+    public function store(
+        Request $request,
+        CampusAccess $campusAccess,
+        AuditLogger $auditLogger,
+        CoursePrerequisiteEligibility $prerequisiteEligibility,
+    ): JsonResponse {
         $validated = $request->validate([
             'class_id' => ['required', 'integer', 'exists:classes,id'],
             'student_id' => ['required', 'integer', 'exists:students,id'],
+            'prerequisite_override_reason' => ['sometimes', 'nullable', 'string', 'max:1000'],
         ]);
         $actor = $this->actor($request);
-        $result = DB::transaction(function () use ($validated, $actor, $campusAccess, $auditLogger, $request): array {
+        $result = DB::transaction(function () use ($validated, $actor, $campusAccess, $auditLogger, $request, $prerequisiteEligibility): array {
             $academicClass = AcademicClass::query()->whereKey($validated['class_id'])->lockForUpdate()->firstOrFail();
             $student = Student::query()->whereKey($validated['student_id'])->lockForUpdate()->firstOrFail();
             if (! $actor->isBootstrapAdministrator()) {
@@ -57,19 +66,14 @@ class ClassEnrollmentController extends Controller
             if ($activeCount >= $academicClass->capacity) {
                 throw ValidationException::withMessages(['class_id' => ['The class is full. No seat is available.']]);
             }
-            $unmetHardPrerequisites = DB::table('course_prerequisites')
-                ->where('course_id', $academicClass->course_id)
-                ->where('severity', 'hard')
-                ->whereNotNull('prerequisite_course_id')
-                ->whereNotIn('prerequisite_course_id', function ($query) use ($student): void {
-                    $query->select('course_id')
-                        ->from('enrollments')
-                        ->where('student_id', $student->id)
-                        ->where('status', 'completed');
-                })
-                ->exists();
-            if ($unmetHardPrerequisites) {
+            $course = $academicClass->course()->firstOrFail();
+            $unmetHardPrerequisites = $prerequisiteEligibility->unmetHardRequirements($course, $student);
+            $overrideReason = $validated['prerequisite_override_reason'] ?? null;
+            if ($unmetHardPrerequisites !== [] && $overrideReason === null) {
                 throw ValidationException::withMessages(['student_id' => ['The student has not completed a required prerequisite course.']]);
+            }
+            if ($unmetHardPrerequisites !== [] && ! $actor->hasPermission('Courses.OverridePrerequisites')) {
+                abort(403, 'You are not authorized to override course prerequisites.');
             }
 
             $enrollment = ClassEnrollment::query()->create([
@@ -85,31 +89,37 @@ class ClassEnrollmentController extends Controller
                 'changed_by' => $actor->id,
             ]);
             $invoice = $this->maybeCreateInvoice($academicClass, $student, $enrollment, $actor);
-            $auditLogger->record($actor, 'Enrollment', 'enrolled', 'class_enrollment', $enrollment->id, afterValues: ['class_id' => $academicClass->id, 'student_id' => $student->id, 'invoice_id' => $invoice?->id], request: $request);
-            $softPrerequisiteWarning = DB::table('course_prerequisites')
-                ->where('course_id', $academicClass->course_id)
-                ->where('severity', 'soft')
-                ->whereNotNull('prerequisite_course_id')
-                ->whereNotIn('prerequisite_course_id', function ($query) use ($student): void {
-                    $query->select('course_id')
-                        ->from('enrollments')
-                        ->where('student_id', $student->id)
-                        ->where('status', 'completed');
-                })
-                ->exists();
+            $auditLogger->record($actor, 'Enrollment', 'enrolled', 'class_enrollment', $enrollment->id, afterValues: [
+                'class_id' => $academicClass->id,
+                'student_id' => $student->id,
+                'invoice_id' => $invoice?->id,
+                'prerequisite_override_reason' => $overrideReason,
+                'unmet_prerequisites' => $unmetHardPrerequisites,
+            ], request: $request);
+            $softPrerequisiteWarning = $prerequisiteEligibility->unmetSoftRequirements($course, $student) !== [];
 
-            return ['enrollment' => $enrollment, 'invoice' => $invoice, 'soft_prerequisite_warning' => $softPrerequisiteWarning];
+            return [
+                'enrollment' => $enrollment,
+                'invoice' => $invoice,
+                'soft_prerequisite_warning' => $softPrerequisiteWarning,
+                'prerequisite_override_used' => $unmetHardPrerequisites !== [],
+            ];
         });
 
         return response()->json([
             'data' => $result['enrollment'],
             'invoice' => $result['invoice'] ? ['id' => $result['invoice']->id, 'invoice_number' => $result['invoice']->invoice_number] : null,
             'warnings' => $result['soft_prerequisite_warning'] ? ['A recommended prerequisite has not been completed.'] : [],
+            'prerequisite_override_used' => $result['prerequisite_override_used'],
         ], 201);
     }
 
-    public function bulk(Request $request, CampusAccess $campusAccess, AuditLogger $auditLogger): JsonResponse
-    {
+    public function bulk(
+        Request $request,
+        CampusAccess $campusAccess,
+        AuditLogger $auditLogger,
+        CoursePrerequisiteEligibility $prerequisiteEligibility,
+    ): JsonResponse {
         $validated = $request->validate([
             'class_id' => ['required', 'integer', 'exists:classes,id'],
             'student_ids' => ['required', 'array', 'min:1'],
@@ -134,7 +144,7 @@ class ClassEnrollmentController extends Controller
                     'student_id' => $studentId,
                 ]);
                 $innerRequest->setUserResolver($request->getUserResolver());
-                $this->store($innerRequest, $campusAccess, $auditLogger);
+                $this->store($innerRequest, $campusAccess, $auditLogger, $prerequisiteEligibility);
                 $successful[] = $studentId;
             } catch (ValidationException $exception) {
                 $failed[] = [
@@ -371,6 +381,13 @@ class ClassEnrollmentController extends Controller
         if ($feeQuote === null) {
             return null;
         }
+        if ($feeQuote['fee_version_id'] !== null && Invoice::query()
+            ->where('student_id', $student->id)
+            ->where('fee_version_id', $feeQuote['fee_version_id'])
+            ->whereNull('voided_at')
+            ->exists()) {
+            return null;
+        }
 
         $invoice = Invoice::query()->create([
             'invoice_number' => 'INV-'.now()->format('Y').'-'.Str::upper((string) Str::ulid()),
@@ -400,45 +417,7 @@ class ClassEnrollmentController extends Controller
      */
     private function feeQuote(AcademicClass $academicClass): ?array
     {
-        $feeVersionId = DB::table('course_fee_versions')
-            ->where('course_id', $academicClass->course_id)
-            ->where(fn ($query) => $query->whereNull('intake_id')->orWhere('intake_id', $academicClass->intake_id))
-            ->orderByRaw('CASE WHEN intake_id IS NULL THEN 1 ELSE 0 END')
-            ->orderByDesc('version')
-            ->value('id');
-        if ($feeVersionId === null) {
-            $course = $academicClass->course()->first(['fee_amount', 'currency']);
-            $legacyFee = $course ? $this->amountInCents($course->fee_amount) : 0;
-            if ($legacyFee <= 0) {
-                return null;
-            }
-            $currency = (string) $course->currency;
-            $lines = [['name' => 'Tuition', 'amount' => $this->centsToAmount($legacyFee)]];
-        } else {
-            $feeVersion = DB::table('course_fee_versions')->where('id', $feeVersionId)->first();
-            $currency = (string) $feeVersion->currency;
-            $lines = DB::table('course_fee_components')
-                ->where('fee_version_id', $feeVersionId)
-                ->where('is_mandatory', true)
-                ->get(['name', 'amount'])
-                ->map(fn (object $line): array => [
-                    'name' => (string) $line->name,
-                    'amount' => number_format((float) $line->amount, 2, '.', ''),
-                ])
-                ->all();
-        }
-        $totalCents = array_sum(array_map(fn (array $line): int => $this->amountInCents($line['amount']), $lines));
-        if ($totalCents <= 0) {
-            return null;
-        }
-
-        return [
-            'fee_version_id' => $feeVersionId === null ? null : (int) $feeVersionId,
-            'currency' => $currency,
-            'total_amount' => $this->centsToAmount($totalCents),
-            'total_cents' => $totalCents,
-            'lines' => $lines,
-        ];
+        return $this->feeQuotes->forCourse($academicClass->course, $academicClass->intake_id);
     }
 
     /**

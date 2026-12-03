@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\Admin\AcademicClassController;
 use App\Http\Controllers\Api\V1\Admin\AcademicHolidayController;
 use App\Http\Controllers\Api\V1\Admin\AcademicSessionController;
 use App\Http\Controllers\Api\V1\Admin\AcademyProfileController;
+use App\Http\Controllers\Api\V1\Admin\AdmissionLetterController;
 use App\Http\Controllers\Api\V1\Admin\ApplicationController;
 use App\Http\Controllers\Api\V1\Admin\AttendanceController;
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
@@ -19,7 +20,13 @@ use App\Http\Controllers\Api\V1\Admin\PermissionController;
 use App\Http\Controllers\Api\V1\Admin\RoleController;
 use App\Http\Controllers\Api\V1\Admin\RoomController;
 use App\Http\Controllers\Api\V1\Admin\ScheduleController;
+use App\Http\Controllers\Api\V1\Admin\StudentActivityController;
 use App\Http\Controllers\Api\V1\Admin\StudentController;
+use App\Http\Controllers\Api\V1\Admin\StudentDocumentController;
+use App\Http\Controllers\Api\V1\Admin\StudentExportController;
+use App\Http\Controllers\Api\V1\Admin\StudentGroupController;
+use App\Http\Controllers\Api\V1\Admin\StudentImportController;
+use App\Http\Controllers\Api\V1\Admin\StudentProfileController;
 use App\Http\Controllers\Api\V1\Admin\SystemSettingController;
 use App\Http\Controllers\Api\V1\Admin\UserController;
 use App\Http\Controllers\Api\V1\Auth\AuthenticatedSessionController;
@@ -131,6 +138,10 @@ Route::prefix('v1/admin')
             ->whereNumber('application')
             ->middleware('permission:Admissions.Admit')
             ->name('applications.admit');
+        Route::get('/applications/{application}/letter', [AdmissionLetterController::class, 'download'])
+            ->whereNumber('application')
+            ->middleware('permission:Admissions.View')
+            ->name('applications.letter');
         Route::post('/applications/{application}/withdraw', [ApplicationController::class, 'withdraw'])
             ->whereNumber('application')
             ->middleware('permission:Admissions.Manage')
@@ -167,6 +178,96 @@ Route::prefix('v1/admin')
             ->whereNumber('student')
             ->middleware('permission:Students.ChangeStatus')
             ->name('students.status');
+        Route::get('/students/imports/template', [StudentImportController::class, 'template'])
+            ->middleware('permission:Students.Import')
+            ->name('students.imports.template');
+        Route::post('/students/imports/preview', [StudentImportController::class, 'preview'])
+            ->middleware('permission:Students.Import')
+            ->name('students.imports.preview');
+        Route::post('/students/imports/{import}/confirm', [StudentImportController::class, 'confirm'])
+            ->whereNumber('import')
+            ->middleware('permission:Students.Import')
+            ->name('students.imports.confirm');
+        Route::get('/students/imports/{import}/report', [StudentImportController::class, 'report'])
+            ->whereNumber('import')
+            ->middleware('permission:Students.Import')
+            ->name('students.imports.report');
+        Route::get('/students/{student}/admissions', [StudentProfileController::class, 'admissions'])
+            ->whereNumber('student')
+            ->middleware('permission:Admissions.View')
+            ->name('students.admissions');
+        Route::get('/students/{student}/enrollments', [StudentProfileController::class, 'enrollments'])
+            ->whereNumber('student')
+            ->middleware('permission:Students.View')
+            ->name('students.enrollments');
+        Route::get('/students/{student}/attendance', [StudentProfileController::class, 'attendance'])
+            ->whereNumber('student')
+            ->middleware('permission:Students.View')
+            ->name('students.attendance');
+        Route::get('/students/{student}/payments', [StudentProfileController::class, 'payments'])
+            ->whereNumber('student')
+            ->middleware('permission:Payments.View')
+            ->name('students.payments');
+        Route::get('/students/{student}/activity', [StudentActivityController::class, 'index'])
+            ->whereNumber('student')
+            ->middleware('permission:Audit.View')
+            ->name('students.activity');
+        Route::get('/students/{student}/documents', [StudentDocumentController::class, 'index'])
+            ->whereNumber('student')
+            ->middleware('permission:Documents.Manage')
+            ->name('students.documents.index');
+        Route::post('/students/{student}/documents', [StudentDocumentController::class, 'store'])
+            ->whereNumber('student')
+            ->middleware('permission:Documents.Manage')
+            ->name('students.documents.store');
+        Route::get('/students/{student}/documents/{document}', [StudentDocumentController::class, 'show'])
+            ->whereNumber('student')
+            ->whereNumber('document')
+            ->middleware('permission:Documents.Manage')
+            ->name('students.documents.show');
+        Route::post('/students/{student}/documents/{document}/verify', [StudentDocumentController::class, 'verify'])
+            ->whereNumber('student')
+            ->whereNumber('document')
+            ->middleware('permission:Documents.Manage')
+            ->name('students.documents.verify');
+        Route::delete('/students/{student}/documents/{document}', [StudentDocumentController::class, 'destroy'])
+            ->whereNumber('student')
+            ->whereNumber('document')
+            ->middleware('permission:Documents.Manage')
+            ->name('students.documents.destroy');
+        Route::get('/student-groups', [StudentGroupController::class, 'index'])
+            ->middleware('permission:Students.View')
+            ->name('student-groups.index');
+        Route::post('/student-groups', [StudentGroupController::class, 'store'])
+            ->middleware('permission:Students.Manage')
+            ->name('student-groups.store');
+        Route::get('/student-groups/{group}', [StudentGroupController::class, 'show'])
+            ->whereNumber('group')
+            ->middleware('permission:Students.View')
+            ->name('student-groups.show');
+        Route::post('/student-groups/{group}/members', [StudentGroupController::class, 'addMembers'])
+            ->whereNumber('group')
+            ->middleware('permission:Students.Manage')
+            ->name('student-groups.members.add');
+        Route::delete('/student-groups/{group}/members', [StudentGroupController::class, 'removeMembers'])
+            ->whereNumber('group')
+            ->middleware('permission:Students.Manage')
+            ->name('student-groups.members.remove');
+        Route::post('/student-groups/{group}/archive', [StudentGroupController::class, 'archive'])
+            ->whereNumber('group')
+            ->middleware('permission:Students.Manage')
+            ->name('student-groups.archive');
+        Route::post('/students/export', [StudentExportController::class, 'store'])
+            ->middleware('permission:Students.Export')
+            ->name('students.export');
+        Route::get('/student-exports/{studentExport}', [StudentExportController::class, 'show'])
+            ->whereNumber('studentExport')
+            ->middleware('permission:Students.Export')
+            ->name('student-exports.show');
+        Route::get('/student-exports/{studentExport}/download', [StudentExportController::class, 'download'])
+            ->whereNumber('studentExport')
+            ->middleware('permission:Students.Export')
+            ->name('student-exports.download');
         Route::get('/course-categories', [CourseController::class, 'categoryIndex'])
             ->middleware('permission:Courses.Manage')
             ->name('course-categories.index');

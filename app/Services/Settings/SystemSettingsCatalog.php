@@ -28,6 +28,18 @@ class SystemSettingsCatalog
                 'group' => 'General',
                 'rules' => ['required', 'integer', 'between:1,720'],
             ],
+            'admissions.reporting_instructions' => [
+                'group' => 'Admissions',
+                'rules' => ['nullable', 'string', 'max:5000'],
+            ],
+            'admissions.signatory_name' => [
+                'group' => 'Admissions',
+                'rules' => ['nullable', 'string', 'max:180'],
+            ],
+            'admissions.signatory_title' => [
+                'group' => 'Admissions',
+                'rules' => ['nullable', 'string', 'max:180'],
+            ],
             'payment.currencies' => [
                 'group' => 'Payment',
                 'rules' => ['required', 'array', 'min:1'],

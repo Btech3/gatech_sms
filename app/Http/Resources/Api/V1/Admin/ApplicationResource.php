@@ -20,6 +20,7 @@ class ApplicationResource extends JsonResource
             'submitted_at' => $this->submitted_at,
             'decision_at' => $this->decision_at,
             'decision_reason' => $this->decision_reason,
+            'previous_qualification' => $this->previous_qualification,
             'waitlist_position' => $this->waitlist_position,
             'waitlist_expires_at' => $this->waitlist_expires_at,
             'applicant' => $this->whenLoaded('applicant', fn () => [

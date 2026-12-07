@@ -86,6 +86,7 @@ class ApplicationService
                 'intake_id' => $intake->id,
                 'campus_id' => $intake->campus_id,
                 'course_id' => $attributes['course_id'] ?? $intake->course_id,
+                'previous_qualification' => $attributes['previous_qualification'] ?? null,
                 'status' => ($attributes['submit'] ?? false)
                     ? Application::STATUS_SUBMITTED
                     : Application::STATUS_DRAFT,

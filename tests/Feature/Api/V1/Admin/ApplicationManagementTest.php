@@ -174,6 +174,106 @@ class ApplicationManagementTest extends TestCase
         ]);
     }
 
+    #[Group('TC-ADM-002-P')]
+    public function test_application_stores_previous_qualification_for_admissions_review(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $course = Course::factory()->create();
+        $intake = Intake::factory()->create([
+            'course_id' => $course->id,
+            'applications_open_at' => now()->subDay(),
+            'applications_close_at' => now()->addMonth(),
+        ]);
+
+        $response = $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/applications', [
+                'intake_id' => $intake->id,
+                'first_name' => 'Ada',
+                'last_name' => 'Lovelace',
+                'email' => 'ada.qualification@example.test',
+                'date_of_birth' => today()->subYears(17)->toDateString(),
+                'guardian_name' => 'Ann Lovelace',
+                'guardian_phone' => '+1 555 123 0000',
+                'previous_qualification' => 'Diploma in Computing',
+                'submit' => true,
+            ])
+            ->assertCreated();
+
+        $applicationId = $response->json('data.id');
+        $this->assertDatabaseHas('applications', [
+            'id' => $applicationId,
+            'previous_qualification' => 'Diploma in Computing',
+        ]);
+        $this->assertDatabaseHas('applicants', [
+            'email' => 'ada.qualification@example.test',
+            'guardian_name' => 'Ann Lovelace',
+            'guardian_phone' => '+1 555 123 0000',
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->getJson("/api/v1/admin/applications/{$applicationId}")
+            ->assertOk()
+            ->assertJsonPath('data.previous_qualification', 'Diploma in Computing');
+    }
+
+    #[Group('TC-ADM-002-N')]
+    public function test_application_requires_guardian_details_for_an_applicant_under_eighteen(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $course = Course::factory()->create();
+        $intake = Intake::factory()->create([
+            'course_id' => $course->id,
+            'applications_open_at' => now()->subDay(),
+            'applications_close_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/applications', [
+                'intake_id' => $intake->id,
+                'first_name' => 'Young',
+                'last_name' => 'Applicant',
+                'email' => 'young.applicant@example.test',
+                'date_of_birth' => today()->subYears(16)->toDateString(),
+                'submit' => true,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['guardian_name', 'guardian_phone']);
+
+        $this->assertDatabaseCount('applications', 0);
+    }
+
+    #[Group('TC-ADM-002-N')]
+    public function test_application_rejects_malformed_applicant_and_guardian_phone_numbers(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $administrator = $this->userWithRole('System Administrator');
+        $course = Course::factory()->create();
+        $intake = Intake::factory()->create([
+            'course_id' => $course->id,
+            'applications_open_at' => now()->subDay(),
+            'applications_close_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($administrator, 'web')
+            ->postJson('/api/v1/admin/applications', [
+                'intake_id' => $intake->id,
+                'first_name' => 'Young',
+                'last_name' => 'Applicant',
+                'email' => 'invalid.phone@example.test',
+                'date_of_birth' => today()->subYears(16)->toDateString(),
+                'phone' => 'letters-only',
+                'guardian_name' => 'Guardian',
+                'guardian_phone' => 'letters-only',
+                'submit' => true,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['phone', 'guardian_phone']);
+
+        $this->assertDatabaseCount('applications', 0);
+    }
+
     #[Group('TC-ADM-004-N')]
     public function test_rejection_requires_a_reason_and_full_intake_cannot_be_accepted(): void
     {

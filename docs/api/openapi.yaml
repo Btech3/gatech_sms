@@ -1791,10 +1791,16 @@ paths:
       responses:
         '201':
           description: Application created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationCreateResponse'
         '404':
           description: Public admissions are disabled.
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          description: The public application submission rate limit was exceeded.
   /api/v1/admin/instructors:
     post:
       tags: [Instructors]
@@ -2614,6 +2620,16 @@ paths:
       responses:
         '201':
           description: Application created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationCreateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /api/v1/admin/applications/{application}:
     parameters:
       - name: application
@@ -2630,6 +2646,16 @@ paths:
       responses:
         '200':
           description: Application details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/admin/applications/{application}/review:
     parameters:
       - name: application
@@ -3572,6 +3598,7 @@ components:
     ApplicationCreateRequest:
       type: object
       required: [intake_id, first_name, last_name, email]
+      description: Applicants under 18 must also provide guardian_name and guardian_phone.
       properties:
         intake_id:
           type: integer
@@ -3588,6 +3615,7 @@ components:
           format: email
         phone:
           type: [string, 'null']
+          pattern: '^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().-]+$'
         date_of_birth:
           type: [string, 'null']
           format: date
@@ -3595,8 +3623,52 @@ components:
           type: [string, 'null']
         guardian_phone:
           type: [string, 'null']
+          maxLength: 30
+          pattern: '^(?=(?:\D*\d){7,15}\D*$)\+?[0-9\s().-]+$'
+        previous_qualification:
+          type: [string, 'null']
+          maxLength: 180
         submit:
           type: boolean
+    ApplicationResource:
+      type: object
+      required: [id, application_number, status, previous_qualification, intake_id, campus_id, course_id]
+      properties:
+        id: {type: integer}
+        application_number: {type: string}
+        status: {type: string}
+        previous_qualification: {type: [string, 'null'], maxLength: 180}
+        days_in_status: {type: [integer, 'null'], minimum: 0}
+        submitted_at: {type: [string, 'null'], format: date-time}
+        decision_at: {type: [string, 'null'], format: date-time}
+        decision_reason: {type: [string, 'null']}
+        waitlist_position: {type: [integer, 'null']}
+        waitlist_expires_at: {type: [string, 'null'], format: date-time}
+        applicant:
+          type: [object, 'null']
+          properties:
+            id: {type: integer}
+            first_name: {type: string}
+            last_name: {type: string}
+            email: {type: string, format: email}
+            phone: {type: [string, 'null']}
+        intake_id: {type: integer}
+        campus_id: {type: [integer, 'null']}
+        course_id: {type: [integer, 'null']}
+    ApplicationEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/ApplicationResource'
+    ApplicationCreateResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApplicationEnvelope'
+        - type: object
+          required: [duplicate_applicant_warning]
+          properties:
+            duplicate_applicant_warning:
+              type: boolean
     AdminResourceEnvelope:
       type: object
       required: [data]

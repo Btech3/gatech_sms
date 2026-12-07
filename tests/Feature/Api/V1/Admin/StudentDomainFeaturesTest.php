@@ -261,6 +261,46 @@ class StudentDomainFeaturesTest extends TestCase
         $this->assertDatabaseCount('students', 1);
     }
 
+    #[Group('TC-STU-004-N')]
+    public function test_student_import_rejects_more_than_two_thousand_data_rows(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+        $rows = ['first_name,last_name,date_of_birth,gender,phone,email,guardian_name,guardian_phone,record_type'];
+        for ($row = 0; $row < 2001; $row++) {
+            $rows[] = 'Ada,Lovelace,2000-12-10,female,+1 555 123 4567,ada'.$row.'@example.test,,,';
+        }
+
+        $this->actingAs($registrar, 'web')
+            ->post('/api/v1/admin/students/imports/preview', [
+                'campus_id' => $campus->id,
+                'file' => UploadedFile::fake()->createWithContent('too-many-rows.csv', implode("\n", $rows)),
+            ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['file']);
+
+        $this->assertDatabaseCount('student_imports', 0);
+    }
+
+    #[Group('TC-STU-004-N')]
+    public function test_student_import_rejects_files_larger_than_five_megabytes(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+
+        $this->actingAs($registrar, 'web')
+            ->post('/api/v1/admin/students/imports/preview', [
+                'campus_id' => $campus->id,
+                'file' => UploadedFile::fake()->create('too-large.csv', 5121, 'text/csv'),
+            ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['file']);
+
+        $this->assertDatabaseCount('student_imports', 0);
+    }
+
     #[Group('TC-STU-004-P')]
     public function test_student_import_accepts_xlsx_rows(): void
     {

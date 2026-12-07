@@ -36,6 +36,7 @@ class Application extends Model
         'intake_id',
         'campus_id',
         'course_id',
+        'previous_qualification',
         'reviewer_id',
         'status',
         'decision_reason',

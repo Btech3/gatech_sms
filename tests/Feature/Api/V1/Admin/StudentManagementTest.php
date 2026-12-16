@@ -534,6 +534,91 @@ class StudentManagementTest extends TestCase
         $this->assertSame(Student::STATUS_WITHDRAWN, $withdrawnStudent->fresh()->status);
     }
 
+    #[Group('TC-STU-010-P')]
+    public function test_academy_head_can_reactivate_a_withdrawn_student_with_audited_approval_reason(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $academyHead = $this->academyHeadAt($campus);
+        $student = $this->student($campus, ['status' => Student::STATUS_WITHDRAWN]);
+        $student->forceFill(['finance_review_required' => true])->save();
+
+        $this->actingAs($academyHead, 'web')
+            ->postJson("/api/v1/admin/students/{$student->id}/reactivation", [
+                'reason' => 'Academy Head approved return after review.',
+                'effective_on' => '2026-06-01',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', Student::STATUS_ACTIVE);
+
+        $this->assertDatabaseHas('students', [
+            'id' => $student->id,
+            'status' => Student::STATUS_ACTIVE,
+            'finance_review_required' => true,
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'user_id' => $academyHead->id,
+            'module' => 'Students',
+            'action' => 'student_reactivated',
+            'entity_type' => 'student',
+            'entity_id' => $student->id,
+            'before_values->status' => Student::STATUS_WITHDRAWN,
+            'after_values->approval_reason' => 'Academy Head approved return after review.',
+        ]);
+    }
+
+    #[Group('TC-STU-010-N')]
+    public function test_withdrawn_student_reactivation_requires_academy_head_permission(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $registrar = $this->registrarAt($campus);
+        $withdrawnStudent = $this->student($campus, ['status' => Student::STATUS_WITHDRAWN]);
+
+        $this->actingAs($registrar, 'web')
+            ->postJson("/api/v1/admin/students/{$withdrawnStudent->id}/reactivation", [
+                'reason' => 'Approved return.',
+                'effective_on' => '2026-06-01',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(Student::STATUS_WITHDRAWN, $withdrawnStudent->fresh()->status);
+    }
+
+    #[Group('TC-STU-010-N')]
+    public function test_only_withdrawn_students_can_be_reactivated(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $academyHead = $this->academyHeadAt($campus);
+        $activeStudent = $this->student($campus);
+
+        $this->actingAs($academyHead, 'web')
+            ->postJson("/api/v1/admin/students/{$activeStudent->id}/reactivation", [
+                'reason' => 'Approved return.',
+                'effective_on' => '2026-06-01',
+            ])
+            ->assertConflict();
+
+        $this->assertSame(Student::STATUS_ACTIVE, $activeStudent->fresh()->status);
+    }
+
+    #[Group('TC-STU-010-N')]
+    public function test_withdrawn_student_reactivation_requires_a_reason_and_effective_date(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $campus = Campus::factory()->create();
+        $academyHead = $this->academyHeadAt($campus);
+        $student = $this->student($campus, ['status' => Student::STATUS_WITHDRAWN]);
+
+        $this->actingAs($academyHead, 'web')
+            ->postJson("/api/v1/admin/students/{$student->id}/reactivation", [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['reason', 'effective_on']);
+
+        $this->assertSame(Student::STATUS_WITHDRAWN, $student->fresh()->status);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -585,6 +670,19 @@ class StudentManagementTest extends TestCase
             'is_active' => true,
         ]);
         $role = Role::query()->where('name', 'Registrar / Admissions Officer')->firstOrFail();
+        $user->roles()->attach($role);
+        $user->campuses()->attach($campus, ['is_primary' => true]);
+
+        return $user;
+    }
+
+    private function academyHeadAt(Campus $campus): User
+    {
+        $user = User::factory()->create([
+            'email_verified_at' => now(),
+            'is_active' => true,
+        ]);
+        $role = Role::query()->where('name', 'Academy Head')->firstOrFail();
         $user->roles()->attach($role);
         $user->campuses()->attach($campus, ['is_primary' => true]);
 

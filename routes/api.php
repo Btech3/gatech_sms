@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\Admin\AcademicSessionController;
 use App\Http\Controllers\Api\V1\Admin\AcademyProfileController;
 use App\Http\Controllers\Api\V1\Admin\AdmissionLetterController;
 use App\Http\Controllers\Api\V1\Admin\ApplicationController;
+use App\Http\Controllers\Api\V1\Admin\ApplicationDocumentController;
 use App\Http\Controllers\Api\V1\Admin\AttendanceController;
 use App\Http\Controllers\Api\V1\Admin\AuditLogController;
 use App\Http\Controllers\Api\V1\Admin\CampusController;
@@ -37,6 +38,7 @@ use App\Http\Controllers\Api\V1\Auth\InvitationController;
 use App\Http\Controllers\Api\V1\Auth\MfaController;
 use App\Http\Controllers\Api\V1\Auth\PasswordRecoveryController;
 use App\Http\Controllers\Api\V1\Auth\ProfileController;
+use App\Http\Controllers\Api\V1\Auth\PublicApplicationController;
 use App\Http\Controllers\Api\V1\Auth\RegistrationController;
 use App\Http\Controllers\Api\V1\Auth\ResendVerificationController;
 use App\Http\Middleware\EnforceIdleSession;
@@ -57,9 +59,21 @@ Route::prefix('v1/auth')
     ->middleware(RequireHttps::class)
     ->name('api.v1.auth.')
     ->group(function () {
-        Route::post('/admissions/applications', [ApplicationController::class, 'publicStore'])
-            ->middleware(['throttle:10,1', EnsureAdmissionsPublicEnabled::class])
+        Route::get('/admissions/config', [PublicApplicationController::class, 'config'])
+            ->middleware(['throttle:30,1,public-admissions-config', EnsureAdmissionsPublicEnabled::class])
+            ->name('admissions.public.config');
+        Route::post('/admissions/applications', [PublicApplicationController::class, 'store'])
+            ->middleware(['throttle:10,1,public-admissions-submit', EnsureAdmissionsPublicEnabled::class])
             ->name('admissions.public.store');
+        Route::get('/admissions/applications/{application:application_number}/verify-email', [PublicApplicationController::class, 'showEmailVerification'])
+            ->middleware(['web', 'throttle:6,1,public-admissions-verify'])
+            ->name('admissions.public.verify-email.show');
+        Route::post('/admissions/applications/{application:application_number}/verify-email', [PublicApplicationController::class, 'verifyEmail'])
+            ->middleware(['web', 'throttle:6,1,public-admissions-verify'])
+            ->name('admissions.public.verify-email');
+        Route::post('/admissions/applications/status', [PublicApplicationController::class, 'status'])
+            ->middleware('throttle:10,1,public-admissions-status')
+            ->name('admissions.public.status');
 
         Route::get('/invitations/{user}/{token}', [InvitationController::class, 'show'])
             ->whereNumber('user')
@@ -150,6 +164,29 @@ Route::prefix('v1/admin')
             ->whereNumber('application')
             ->middleware('permission:Admissions.Decide')
             ->name('applications.waitlist.promote');
+        Route::get('/applications/{application}/documents', [ApplicationDocumentController::class, 'index'])
+            ->whereNumber('application')
+            ->middleware('permission:Admissions.View')
+            ->name('applications.documents.index');
+        Route::post('/applications/{application}/documents', [ApplicationDocumentController::class, 'store'])
+            ->whereNumber('application')
+            ->middleware('permission:Admissions.Manage')
+            ->name('applications.documents.store');
+        Route::get('/applications/{application}/documents/{document}', [ApplicationDocumentController::class, 'show'])
+            ->whereNumber('application')
+            ->whereNumber('document')
+            ->middleware('permission:Admissions.View')
+            ->name('applications.documents.show');
+        Route::post('/applications/{application}/documents/{document}/verify', [ApplicationDocumentController::class, 'verify'])
+            ->whereNumber('application')
+            ->whereNumber('document')
+            ->middleware('permission:Admissions.Review')
+            ->name('applications.documents.verify');
+        Route::delete('/applications/{application}/documents/{document}', [ApplicationDocumentController::class, 'destroy'])
+            ->whereNumber('application')
+            ->whereNumber('document')
+            ->middleware('permission:Admissions.Manage')
+            ->name('applications.documents.destroy');
 
         Route::get('/users', [UserController::class, 'index'])
             ->middleware('permission:Users.Manage')
@@ -178,6 +215,10 @@ Route::prefix('v1/admin')
             ->whereNumber('student')
             ->middleware('permission:Students.ChangeStatus')
             ->name('students.status');
+        Route::post('/students/{student}/reactivation', [StudentController::class, 'reactivateWithdrawn'])
+            ->whereNumber('student')
+            ->middleware('permission:Students.ApproveWithdrawnReactivation')
+            ->name('students.reactivate');
         Route::get('/students/imports/template', [StudentImportController::class, 'template'])
             ->middleware('permission:Students.Import')
             ->name('students.imports.template');

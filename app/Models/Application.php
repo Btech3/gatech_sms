@@ -37,6 +37,12 @@ class Application extends Model
         'campus_id',
         'course_id',
         'previous_qualification',
+        'public_reference',
+        'public_email_verified_at',
+        'public_email_verification_token_hash',
+        'public_email_verification_expires_at',
+        'public_privacy_consent_at',
+        'public_privacy_notice_version',
         'reviewer_id',
         'status',
         'decision_reason',
@@ -48,10 +54,17 @@ class Application extends Model
         'waitlist_position',
     ];
 
+    protected $hidden = [
+        'public_email_verification_token_hash',
+    ];
+
     protected function casts(): array
     {
         return [
             'submitted_at' => 'datetime',
+            'public_email_verified_at' => 'datetime',
+            'public_email_verification_expires_at' => 'datetime',
+            'public_privacy_consent_at' => 'datetime',
             'review_started_at' => 'datetime',
             'decision_at' => 'datetime',
             'withdrawn_at' => 'datetime',
@@ -88,6 +101,11 @@ class Application extends Model
     public function statusHistory(): HasMany
     {
         return $this->hasMany(ApplicationStatusHistory::class);
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(ApplicationDocument::class);
     }
 
     public function admissionLetter(): HasOne

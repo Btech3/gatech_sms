@@ -64,6 +64,7 @@ class RolePermissionSeeder extends Seeder
             'Students.Import',
             'Students.Manage',
             'Students.View',
+            'Students.ApproveWithdrawnReactivation',
             'Users.Manage',
         ];
         $matrixActions = ['View', 'Create', 'Edit', 'Delete', 'Approve', 'Export'];
@@ -158,6 +159,7 @@ class RolePermissionSeeder extends Seeder
                 ],
                 'Academy Head' => [
                     'Dashboard.View', 'Reports.View', 'Reports.Finance', 'Payments.Adjust',
+                    'Students.ApproveWithdrawnReactivation',
                 ],
             ];
 
@@ -171,6 +173,13 @@ class RolePermissionSeeder extends Seeder
                     collect($names)->map(fn (string $name): int => $permissionIds[$name])->all(),
                 );
             }
+
+            $academyHead = Role::query()
+                ->where('name_key', mb_strtolower('Academy Head'))
+                ->firstOrFail();
+            $academyHead->permissions()->syncWithoutDetaching([
+                $permissionIds['Students.ApproveWithdrawnReactivation'],
+            ]);
 
             $systemAdministrator = Role::query()
                 ->where('is_bootstrap', true)

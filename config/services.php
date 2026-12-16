@@ -32,6 +32,13 @@ return [
         'binary' => env('CLAMAV_BINARY'),
     ],
 
+    'turnstile' => [
+        'site_key' => env('TURNSTILE_SITE_KEY'),
+        'secret_key' => env('TURNSTILE_SECRET_KEY'),
+        'expected_hostname' => env('TURNSTILE_EXPECTED_HOSTNAME'),
+        'expected_action' => 'public-admissions',
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

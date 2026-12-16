@@ -1776,31 +1776,129 @@ paths:
           description: Invalid, expired, or reused invitation.
   /api/v1/auth/admissions/applications:
     post:
-      tags: [Administration]
+      tags: [Admissions]
       operationId: createPublicApplication
-      summary: Submit a public application when explicitly enabled
-      description: Disabled unless ADMISSIONS_PUBLIC_ENABLED=true. CAPTCHA and legal policy providers are deployment integrations.
-      parameters:
-        - $ref: '#/components/parameters/XsrfHeader'
+      summary: Submit a public application
+      description: Disabled unless ADMISSIONS_PUBLIC_ENABLED=true and the privacy notice and Cloudflare Turnstile integrations are configured. Submission creates a New application, records consent, and queues email verification. The reference is sent by email and is not included in this response.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ApplicationCreateRequest'
+              $ref: '#/components/schemas/PublicApplicationCreateRequest'
       responses:
-        '201':
-          description: Application created.
+        '202':
+          description: Application received; email verification is required before status lookup.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ApplicationCreateResponse'
+                $ref: '#/components/schemas/PublicSubmissionAccepted'
         '404':
-          description: Public admissions are disabled.
+          description: Public admissions are disabled or the intake does not exist.
         '422':
           $ref: '#/components/responses/ValidationError'
         '429':
           description: The public application submission rate limit was exceeded.
+        '503':
+          description: Privacy notice or CAPTCHA integration is unavailable or not configured.
+  /api/v1/auth/admissions/config:
+    get:
+      tags: [Admissions]
+      operationId: getPublicAdmissionsConfiguration
+      summary: Get the public application form configuration
+      description: Returns the public privacy notice URL/version and Turnstile site key/action. Never includes the CAPTCHA secret. Disabled unless public admissions and all required integrations are configured.
+      responses:
+        '200':
+          description: Safe client configuration for the public form.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAdmissionsConfigEnvelope'
+        '404':
+          description: Public admissions are disabled.
+        '429':
+          description: Configuration request rate limit exceeded.
+        '503':
+          description: Public admissions configuration is incomplete.
+  /api/v1/auth/admissions/applications/{application}/verify-email:
+    get:
+      tags: [Admissions]
+      operationId: showPublicApplicationEmailVerification
+      summary: Open the email verification confirmation page
+      description: Displays a no-store confirmation page. Opening the link does not consume the token, which prevents email scanners from verifying on the applicant's behalf.
+      parameters:
+        - name: application
+          in: path
+          required: true
+          schema: {type: string, maxLength: 30}
+        - name: token
+          in: query
+          required: true
+          schema: {type: string, minLength: 32, maxLength: 128}
+      responses:
+        '200':
+          description: Confirmation page for the applicant.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Application reference or verification token is invalid, expired, or already used.
+        '429':
+          description: Verification page rate limit exceeded.
+    post:
+      tags: [Admissions]
+      operationId: verifyPublicApplicationEmail
+      summary: Confirm an applicant email address
+      description: Consumes a single-use token from the email confirmation page. Tokens expire after 24 hours.
+      parameters:
+        - name: application
+          in: path
+          required: true
+          schema: {type: string, maxLength: 30}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicEmailVerificationRequest'
+      responses:
+        '200':
+          description: Email verified; public status lookup is now available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicEmailVerifiedResponse'
+        '404':
+          description: Application reference does not exist or is not eligible for verification.
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          description: Email confirmation rate limit exceeded.
+  /api/v1/auth/admissions/applications/status:
+    post:
+      tags: [Admissions]
+      operationId: getPublicApplicationStatus
+      summary: Get the status of a verified public application
+      description: Requires the application reference and the email address verified for that application. The response excludes reviewer notes and decision reasons.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApplicationStatusRequest'
+      responses:
+        '200':
+          description: Public-safe application status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApplicationStatusEnvelope'
+        '404':
+          description: Reference/email pair is unknown or the email has not been verified.
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          description: Status lookup rate limit exceeded.
   /api/v1/admin/instructors:
     post:
       tags: [Instructors]
@@ -1967,7 +2065,7 @@ paths:
       tags: [Students]
       operationId: changeStudentStatus
       summary: Change student lifecycle status
-      description: Requires Students.ChangeStatus. A reason and effective date are required. Withdrawals end active enrollments and raise the finance-review flag. Reactivating withdrawn students is blocked pending Academy Head approval workflow.
+      description: Requires Students.ChangeStatus. A reason and effective date are required. Withdrawals end active enrollments and raise the finance-review flag. Withdrawn-to-active transitions must use the separately authorized Academy Head reactivation operation.
       security:
         - sessionCookie: []
       parameters:
@@ -1987,6 +2085,41 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/students/{student}/reactivation:
+    parameters:
+      - {name: student, in: path, required: true, schema: {type: integer}}
+    post:
+      tags: [Students]
+      operationId: reactivateWithdrawnStudent
+      summary: Reactivate a withdrawn student with Academy Head approval
+      description: Requires Students.ApproveWithdrawnReactivation, granted to the Academy Head role. The request requires a reason and effective date. Existing enrollments are not reopened; the outstanding finance-review flag is preserved.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentReactivationRequest'
+      responses:
+        '200':
+          description: The withdrawn student is active; the approval is recorded in the audit timeline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentResourceEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/ValidationError'
   /api/v1/admin/students/{student}/admissions:
@@ -2682,7 +2815,7 @@ paths:
     post:
       tags: [Administration]
       operationId: decideApplication
-      description: Requires Admissions.Decide. Accept is capacity constrained; reject requires a reason; waitlist requires FIFO position and expiry. Unmet hard prerequisites require a reasoned Courses.OverridePrerequisites override.
+      description: Requires Admissions.Decide. Accept is capacity constrained; reject requires a reason; waitlist requires FIFO position and expiry. Course prerequisites require completed prerequisite courses or verified certificate/transcript evidence matching the applicant's reported previous qualification. Unmet hard prerequisites require a reasoned Courses.OverridePrerequisites override.
       security:
         - sessionCookie: []
       requestBody:
@@ -2781,6 +2914,191 @@ paths:
           description: Waitlisted application accepted.
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/admin/applications/{application}/documents:
+    parameters:
+      - name: application
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Admissions]
+      operationId: listApplicationDocuments
+      summary: List application document metadata
+      description: Requires Admissions.View and campus access. Deleted documents are excluded.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Paginated application documents.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDocumentCollectionEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Admissions]
+      operationId: uploadApplicationDocument
+      summary: Upload a malware-scanned application document
+      description: Requires Admissions.Manage and campus access. Accepts PDF/JPG/PNG up to 5 MB. Files are encrypted at rest; the request fails closed when scanning is unavailable.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [document_type, file]
+              properties:
+                document_type:
+                  type: string
+                  enum: [id, certificate, passport_photo, transcript, other]
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Encrypted document stored and audited.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDocumentEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          description: Malware scanning is unavailable.
+  /api/v1/admin/applications/{application}/documents/{document}:
+    parameters:
+      - name: application
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: document
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Admissions]
+      operationId: viewApplicationDocument
+      summary: View a private application document
+      description: Requires Admissions.View and campus access. Returns decrypted bytes with private no-store headers and records an audit event.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Private document content.
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Admissions]
+      operationId: deleteApplicationDocument
+      summary: Soft-delete an application document with a reason
+      description: Requires Admissions.Manage and campus access. Verified qualification evidence cannot be deleted while the application awaits admission.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '204':
+          description: Document soft-deleted and audited.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/admin/applications/{application}/documents/{document}/verify:
+    parameters:
+      - name: application
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: document
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Admissions]
+      operationId: verifyApplicationDocument
+      summary: Verify or reject an application document
+      description: Requires Admissions.Review and campus access. Rejection requires a note.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verification_status]
+              properties:
+                verification_status:
+                  type: string
+                  enum: [verified, rejected]
+                note:
+                  type: [string, 'null']
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Verification state updated and audited.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDocumentEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /api/v1/admin/course-categories:
     get:
       tags: [Courses]
@@ -3516,6 +3834,12 @@ components:
         status: {type: string, enum: [active, inactive, withdrawn, graduated]}
         reason: {type: string, maxLength: 1000}
         effective_on: {type: string, format: date}
+    StudentReactivationRequest:
+      type: object
+      required: [reason, effective_on]
+      properties:
+        reason: {type: string, maxLength: 1000}
+        effective_on: {type: string, format: date}
     StudentResourceEnvelope:
       type: object
       required: [data]
@@ -3669,6 +3993,115 @@ components:
           properties:
             duplicate_applicant_warning:
               type: boolean
+    PublicApplicationCreateRequest:
+      allOf:
+        - $ref: '#/components/schemas/ApplicationCreateRequest'
+        - type: object
+          required: [privacy_consent, captcha_token]
+          properties:
+            privacy_consent:
+              type: boolean
+              const: true
+              description: Must be true to record acceptance of the configured privacy notice.
+            captcha_token:
+              type: string
+              minLength: 1
+              maxLength: 2048
+              description: Cloudflare Turnstile response token.
+    PublicSubmissionAccepted:
+      type: object
+      required: [message, verification_required]
+      properties:
+        message: {type: string}
+        verification_required: {type: boolean, const: true}
+    PublicAdmissionsConfigEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [privacy_notice_url, privacy_notice_version, turnstile_site_key, turnstile_action]
+          properties:
+            privacy_notice_url: {type: string, format: uri}
+            privacy_notice_version: {type: string}
+            turnstile_site_key: {type: string}
+            turnstile_action: {type: string}
+    PublicEmailVerifiedResponse:
+      type: object
+      required: [message]
+      properties:
+        message: {type: string}
+    PublicEmailVerificationRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 128
+    PublicApplicationStatusRequest:
+      type: object
+      required: [application_reference, email]
+      properties:
+        application_reference:
+          type: string
+          minLength: 32
+          maxLength: 32
+        email:
+          type: string
+          format: email
+          maxLength: 255
+    PublicApplicationStatusEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [application_reference, status, submitted_at]
+          properties:
+            application_reference: {type: string}
+            status:
+              type: string
+              enum: [new, under_review, info_requested, accepted, rejected, waitlisted, withdrawn, admitted]
+            submitted_at: {type: [string, 'null'], format: date-time}
+    ApplicationDocumentEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/ApplicationDocumentResource'
+    ApplicationDocumentCollectionEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [data, links, meta]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApplicationDocumentResource'
+            links: {type: object}
+            meta: {type: object}
+    ApplicationDocumentResource:
+      type: object
+      required: [id, document_type, original_name, mime_type, size_bytes, verification_status, url]
+      properties:
+        id: {type: integer}
+        document_type: {type: string, enum: [id, certificate, passport_photo, transcript, other]}
+        original_name: {type: string, maxLength: 255}
+        mime_type: {type: string}
+        size_bytes: {type: integer, minimum: 1}
+        verification_status: {type: string, enum: [pending, verified, rejected]}
+        verification_note: {type: [string, 'null']}
+        uploaded_by: {type: [object, 'null']}
+        verified_by: {type: [object, 'null']}
+        verified_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: [string, 'null'], format: date-time}
+        url: {type: string, format: uri-reference}
     AdminResourceEnvelope:
       type: object
       required: [data]

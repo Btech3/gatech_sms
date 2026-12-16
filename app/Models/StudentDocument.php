@@ -12,6 +12,7 @@ class StudentDocument extends Model
 
     protected $fillable = [
         'student_id',
+        'application_document_id',
         'document_type',
         'original_name',
         'mime_type',
@@ -38,6 +39,11 @@ class StudentDocument extends Model
     public function student(): BelongsTo
     {
         return $this->belongsTo(Student::class);
+    }
+
+    public function applicationDocument(): BelongsTo
+    {
+        return $this->belongsTo(ApplicationDocument::class);
     }
 
     public function uploadedBy(): BelongsTo

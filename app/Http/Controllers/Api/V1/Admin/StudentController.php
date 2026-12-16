@@ -339,6 +339,52 @@ class StudentController extends Controller
         return new StudentResource($student);
     }
 
+    public function reactivateWithdrawn(
+        Request $request,
+        Student $student,
+        CampusAccess $campusAccess,
+        AuditLogger $auditLogger,
+    ): StudentResource {
+        $attributes = $request->validate([
+            'reason' => ['required', 'string', 'max:1000'],
+            'effective_on' => ['required', 'date'],
+        ]);
+        $actor = $this->actor($request);
+
+        $student = DB::transaction(function () use ($student, $actor, $campusAccess, $auditLogger, $attributes, $request): Student {
+            $student = $this->studentQuery($actor, $campusAccess)
+                ->whereKey($student->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            abort_if(
+                $student->status !== Student::STATUS_WITHDRAWN,
+                409,
+                'Only withdrawn students can be reactivated.',
+            );
+
+            $student->forceFill(['status' => Student::STATUS_ACTIVE])->save();
+            $auditLogger->record(
+                $actor,
+                'Students',
+                'student_reactivated',
+                'student',
+                $student->id,
+                beforeValues: ['status' => Student::STATUS_WITHDRAWN],
+                afterValues: [
+                    'status' => Student::STATUS_ACTIVE,
+                    'approval_reason' => $attributes['reason'],
+                    'effective_on' => $attributes['effective_on'],
+                    'finance_review_required' => $student->finance_review_required,
+                ],
+                request: $request,
+            );
+
+            return $student->load('applicant');
+        });
+
+        return new StudentResource($student);
+    }
+
     /**
      * @param  array<string, mixed>  $attributes
      */

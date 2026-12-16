@@ -32,6 +32,7 @@ class ApplicationService
         Intake $intake,
         array $attributes,
         Request $request,
+        ?array $publicMetadata = null,
     ): Application {
         $courseId = $attributes['course_id'] ?? $intake->course_id;
         if ($courseId === null) {
@@ -48,7 +49,7 @@ class ApplicationService
             ]);
         }
 
-        return DB::transaction(function () use ($actor, $intake, $attributes, $request): Application {
+        return DB::transaction(function () use ($actor, $intake, $attributes, $request, $publicMetadata): Application {
             $existing = Applicant::query()
                 ->where('email', $attributes['email'])
                 ->withCount('applications')
@@ -91,7 +92,7 @@ class ApplicationService
                     ? Application::STATUS_SUBMITTED
                     : Application::STATUS_DRAFT,
                 'submitted_at' => ($attributes['submit'] ?? false) ? now() : null,
-            ]);
+            ] + ($publicMetadata ?? []));
 
             $this->recordStatus(
                 $application,
@@ -117,6 +118,87 @@ class ApplicationService
             );
 
             return $application;
+        });
+    }
+
+    /**
+     * @return array{application: Application, verification_token: string}
+     */
+    public function createPublic(
+        User $actor,
+        Intake $intake,
+        array $attributes,
+        Request $request,
+        string $privacyNoticeVersion,
+    ): array {
+        if (
+            $intake->course_id !== null
+            && isset($attributes['course_id'])
+            && (int) $attributes['course_id'] !== $intake->course_id
+        ) {
+            throw ValidationException::withMessages([
+                'course_id' => ['The selected course does not match the selected intake.'],
+            ]);
+        }
+
+        $verificationToken = Str::random(64);
+        $application = $this->create(
+            $actor,
+            $intake,
+            [...$attributes, 'submit' => true],
+            $request,
+            [
+                'public_reference' => Str::random(32),
+                'public_email_verification_token_hash' => hash('sha256', $verificationToken),
+                'public_email_verification_expires_at' => now()->addHours(24),
+                'public_privacy_consent_at' => now(),
+                'public_privacy_notice_version' => $privacyNoticeVersion,
+            ],
+        );
+
+        return [
+            'application' => $application,
+            'verification_token' => $verificationToken,
+        ];
+    }
+
+    public function verifyPublicEmail(Application $application, string $token, Request $request): void
+    {
+        DB::transaction(function () use ($application, $token, $request): void {
+            $application = Application::query()
+                ->whereKey($application->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $tokenHash = $application->public_email_verification_token_hash;
+            $expiresAt = $application->public_email_verification_expires_at;
+
+            if (
+                $application->public_email_verified_at !== null
+                || ! is_string($tokenHash)
+                || ! hash_equals($tokenHash, hash('sha256', $token))
+                || $expiresAt === null
+                || $expiresAt->isPast()
+            ) {
+                throw ValidationException::withMessages([
+                    'token' => ['The email verification link is invalid, expired, or has already been used.'],
+                ]);
+            }
+
+            $application->forceFill([
+                'public_email_verified_at' => now(),
+                'public_email_verification_token_hash' => null,
+                'public_email_verification_expires_at' => null,
+            ])->save();
+
+            $this->auditLogger->record(
+                null,
+                'Admissions',
+                'public_application_email_verified',
+                'application',
+                $application->id,
+                afterValues: ['email_verified' => true],
+                request: $request,
+            );
         });
     }
 
@@ -224,6 +306,41 @@ class ApplicationService
             ], [
                 'status' => 'active',
             ]);
+
+            foreach ($application->documents()->orderBy('id')->get() as $applicationDocument) {
+                $studentDocument = $student->documents()->firstOrCreate(
+                    ['application_document_id' => $applicationDocument->id],
+                    [
+                        'document_type' => $applicationDocument->document_type,
+                        'original_name' => $applicationDocument->original_name,
+                        'mime_type' => $applicationDocument->mime_type,
+                        'size_bytes' => $applicationDocument->size_bytes,
+                        'storage_path' => $applicationDocument->storage_path,
+                        'sha256' => $applicationDocument->sha256,
+                        'verification_status' => $applicationDocument->verification_status,
+                        'uploaded_by' => $applicationDocument->uploaded_by,
+                        'verified_by' => $applicationDocument->verified_by,
+                        'verified_at' => $applicationDocument->verified_at,
+                        'verification_note' => $applicationDocument->verification_note,
+                    ],
+                );
+
+                if ($studentDocument->wasRecentlyCreated) {
+                    $this->auditLogger->record(
+                        $actor,
+                        'Admissions',
+                        'application_document_transferred_to_student',
+                        'student_document',
+                        $studentDocument->id,
+                        afterValues: [
+                            'application_id' => $application->id,
+                            'application_document_id' => $applicationDocument->id,
+                            'student_id' => $student->id,
+                        ],
+                        request: $request,
+                    );
+                }
+            }
 
             $feeQuote = $this->feeQuotes->forCourse($course, $application->intake_id);
             $invoice = null;

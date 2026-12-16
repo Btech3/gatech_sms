@@ -127,4 +127,8 @@ return [
 
     'admissions_public_enabled' => (bool) env('ADMISSIONS_PUBLIC_ENABLED', false),
 
+    'privacy_notice_url' => env('PRIVACY_NOTICE_URL'),
+
+    'privacy_notice_version' => env('PRIVACY_NOTICE_VERSION'),
+
 ];

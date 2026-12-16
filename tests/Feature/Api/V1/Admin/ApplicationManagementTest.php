@@ -9,9 +9,13 @@ use App\Models\Course;
 use App\Models\Intake;
 use App\Models\Role;
 use App\Models\User;
+use App\Notifications\PublicApplicationVerificationNotification;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
@@ -333,6 +337,125 @@ class ApplicationManagementTest extends TestCase
             ->assertNotFound();
     }
 
+    #[Group('TC-ADM-010-P')]
+    public function test_public_admissions_configuration_exposes_only_client_safe_values(): void
+    {
+        config([
+            'app.admissions_public_enabled' => true,
+            'app.privacy_notice_url' => 'https://school.example.test/privacy',
+            'app.privacy_notice_version' => '2026-01',
+            'services.turnstile.site_key' => 'public-site-key',
+            'services.turnstile.secret_key' => 'private-server-secret',
+            'services.turnstile.expected_hostname' => 'school.example.test',
+        ]);
+
+        $this->getJson('/api/v1/auth/admissions/config')
+            ->assertOk()
+            ->assertJsonPath('data.privacy_notice_url', 'https://school.example.test/privacy')
+            ->assertJsonPath('data.privacy_notice_version', '2026-01')
+            ->assertJsonPath('data.turnstile_site_key', 'public-site-key')
+            ->assertJsonPath('data.turnstile_action', 'public-admissions')
+            ->assertJsonMissing(['private-server-secret'])
+            ->assertHeader('Cache-Control', 'no-store, private');
+    }
+
+    #[Group('TC-ADM-010-N')]
+    public function test_public_submission_requires_consent_and_rejects_failed_captcha(): void
+    {
+        config([
+            'app.admissions_public_enabled' => true,
+            'app.privacy_notice_url' => 'https://school.example.test/privacy',
+            'app.privacy_notice_version' => '2026-01',
+            'services.turnstile.site_key' => 'test-site-key',
+            'services.turnstile.secret_key' => 'test-secret-key',
+            'services.turnstile.expected_hostname' => 'school.example.test',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'challenges.cloudflare.com/turnstile/v0/siteverify' => Http::sequence()
+                ->push(['success' => false, 'hostname' => 'school.example.test'])
+                ->push([
+                    'success' => true,
+                    'hostname' => 'school.example.test',
+                    'action' => 'unexpected-action',
+                ]),
+        ]);
+        $intake = Intake::factory()->create([
+            'applications_open_at' => now()->subDay(),
+            'applications_close_at' => now()->addMonth(),
+        ]);
+        $payload = [
+            'intake_id' => $intake->id,
+            'first_name' => 'Public',
+            'last_name' => 'Applicant',
+            'email' => 'public-validation@example.test',
+            'captcha_token' => 'invalid-turnstile-token',
+        ];
+
+        $this->postJson('/api/v1/auth/admissions/applications', $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['privacy_consent']);
+
+        $this->postJson('/api/v1/auth/admissions/applications', [
+            ...$payload,
+            'privacy_consent' => true,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['captcha_token']);
+
+        $this->postJson('/api/v1/auth/admissions/applications', [
+            ...$payload,
+            'email' => 'wrong-captcha-action@example.test',
+            'privacy_consent' => true,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['captcha_token']);
+
+        $this->assertDatabaseCount('applications', 0);
+    }
+
+    #[Group('TC-ADM-010-N')]
+    public function test_public_submission_cannot_override_the_course_configured_for_an_intake(): void
+    {
+        config([
+            'app.admissions_public_enabled' => true,
+            'app.privacy_notice_url' => 'https://school.example.test/privacy',
+            'app.privacy_notice_version' => '2026-01',
+            'services.turnstile.site_key' => 'test-site-key',
+            'services.turnstile.secret_key' => 'test-secret-key',
+            'services.turnstile.expected_hostname' => 'school.example.test',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([
+                'success' => true,
+                'hostname' => 'school.example.test',
+                'action' => 'public-admissions',
+            ]),
+        ]);
+        $intakeCourse = Course::factory()->create();
+        $differentCourse = Course::factory()->create();
+        $intake = Intake::factory()->create([
+            'course_id' => $intakeCourse->id,
+            'applications_open_at' => now()->subDay(),
+            'applications_close_at' => now()->addMonth(),
+        ]);
+
+        $this->postJson('/api/v1/auth/admissions/applications', [
+            'intake_id' => $intake->id,
+            'course_id' => $differentCourse->id,
+            'first_name' => 'Public',
+            'last_name' => 'Applicant',
+            'email' => 'mismatched-course@example.test',
+            'privacy_consent' => true,
+            'captcha_token' => 'valid-turnstile-token',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['course_id']);
+
+        $this->assertDatabaseCount('applications', 0);
+    }
+
     #[Group('TC-ADM-010-N')]
     public function test_returns_404_for_empty_payload_when_public_admissions_are_disabled(): void
     {
@@ -419,9 +542,25 @@ class ApplicationManagementTest extends TestCase
     }
 
     #[Group('TC-ADM-010-P')]
-    public function test_public_admissions_can_be_enabled_for_configured_applications(): void
+    public function test_public_submission_requires_consent_and_captcha_then_verifies_email_before_status_lookup(): void
     {
         config(['app.admissions_public_enabled' => true]);
+        config([
+            'app.privacy_notice_url' => 'https://school.example.test/privacy',
+            'app.privacy_notice_version' => '2026-01',
+            'services.turnstile.site_key' => 'test-site-key',
+            'services.turnstile.secret_key' => 'test-secret-key',
+            'services.turnstile.expected_hostname' => 'school.example.test',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([
+                'success' => true,
+                'hostname' => 'school.example.test',
+                'action' => 'public-admissions',
+            ]),
+        ]);
+        Notification::fake();
         $course = Course::factory()->create();
         $intake = Intake::factory()->create([
             'course_id' => $course->id,
@@ -434,14 +573,84 @@ class ApplicationManagementTest extends TestCase
             'first_name' => 'Public',
             'last_name' => 'Applicant',
             'email' => 'enabled-public@example.test',
-            'submit' => true,
+            'privacy_consent' => true,
+            'captcha_token' => 'valid-turnstile-token',
         ])
-            ->assertCreated()
-            ->assertJsonPath('data.status', Application::STATUS_SUBMITTED);
+            ->assertAccepted()
+            ->assertJsonPath('verification_required', true)
+            ->assertJsonMissingPath('data');
 
+        $application = Application::query()->whereHas('applicant', fn ($query) => $query
+            ->where('email', 'enabled-public@example.test'))->firstOrFail();
+        $this->assertSame(Application::STATUS_SUBMITTED, $application->status);
+        $this->assertNotNull($application->public_privacy_consent_at);
+        $this->assertSame('2026-01', $application->public_privacy_notice_version);
+        $this->assertNotNull($application->public_reference);
+        $this->assertNotNull($application->public_email_verification_token_hash);
         $this->assertDatabaseHas('applications', [
             'status' => Application::STATUS_SUBMITTED,
+            'public_reference' => $application->public_reference,
         ]);
+
+        $verificationUrl = null;
+        Notification::assertSentOnDemand(
+            PublicApplicationVerificationNotification::class,
+            function (
+                PublicApplicationVerificationNotification $notification,
+                array $channels,
+                AnonymousNotifiable $notifiable,
+            ) use (&$verificationUrl, $application): bool {
+                $this->assertSame('enabled-public@example.test', $notifiable->routes['mail']);
+                $this->assertSame($application->public_reference, $notification->applicationReference);
+                $this->assertContains('mail', $channels);
+                $verificationUrl = $notification->verificationUrl;
+
+                return true;
+            },
+        );
+        $this->assertIsString($verificationUrl);
+
+        $this->postJson('/api/v1/auth/admissions/applications/status', [
+            'application_reference' => $application->public_reference,
+            'email' => 'enabled-public@example.test',
+        ])->assertNotFound();
+
+        $verificationPath = parse_url($verificationUrl, PHP_URL_PATH);
+        parse_str((string) parse_url($verificationUrl, PHP_URL_QUERY), $verificationQuery);
+        $verificationToken = $verificationQuery['token'];
+        $this->get($verificationUrl)
+            ->assertOk()
+            ->assertSee('Confirm email address')
+            ->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        $this->postJson($verificationPath, ['token' => 'invalid-token'])
+            ->assertUnprocessable();
+        $application->forceFill([
+            'public_email_verification_expires_at' => now()->subSecond(),
+        ])->save();
+        $this->postJson($verificationPath, ['token' => $verificationToken])->assertUnprocessable();
+        $application->forceFill([
+            'public_email_verification_expires_at' => now()->addHour(),
+        ])->save();
+        $this->postJson($verificationPath, ['token' => $verificationToken])->assertOk();
+        $this->assertNotNull($application->fresh()->public_email_verified_at);
+        $this->assertNull($application->fresh()->public_email_verification_token_hash);
+        $this->postJson($verificationPath, ['token' => $verificationToken])
+            ->assertUnprocessable();
+
+        $this->postJson('/api/v1/auth/admissions/applications/status', [
+            'application_reference' => $application->public_reference,
+            'email' => 'enabled-public@example.test',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.application_reference', $application->public_reference)
+            ->assertJsonPath('data.status', 'new')
+            ->assertJsonMissingPath('data.decision_reason');
+
+        $this->postJson('/api/v1/auth/admissions/applications/status', [
+            'application_reference' => $application->public_reference,
+            'email' => 'wrong@example.test',
+        ])->assertNotFound();
     }
 
     #[Group('TC-CRS-003-P')]

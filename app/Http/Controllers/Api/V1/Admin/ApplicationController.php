@@ -86,25 +86,6 @@ class ApplicationController extends Controller
             ->setStatusCode(201);
     }
 
-    public function publicStore(
-        StoreApplicationRequest $request,
-        ApplicationService $applications,
-    ): JsonResponse {
-        $intake = Intake::query()->lockForUpdate()->findOrFail($request->integer('intake_id'));
-        $actor = $this->publicActor();
-        $attributes = $request->validated();
-        $duplicate = Applicant::query()
-            ->where('email', $attributes['email'])
-            ->whereHas('applications')
-            ->exists();
-        $application = $applications->create($actor, $intake, $attributes, $request);
-
-        return (new ApplicationResource($application->load('applicant')))
-            ->additional(['duplicate_applicant_warning' => $duplicate])
-            ->response()
-            ->setStatusCode(201);
-    }
-
     public function show(
         Request $request,
         Application $application,
@@ -167,7 +148,11 @@ class ApplicationController extends Controller
 
                 $course = Course::query()->findOrFail($lockedApplication->course_id);
                 $applicant = Applicant::query()->with('student')->findOrFail($lockedApplication->applicant_id);
-                $unmetRequirements = $prerequisiteEligibility->unmetHardRequirements($course, $applicant->student);
+                $unmetRequirements = $prerequisiteEligibility->unmetHardRequirements(
+                    $course,
+                    $applicant->student,
+                    $lockedApplication,
+                );
                 $overrideReason = $request->validated('prerequisite_override_reason');
                 if ($unmetRequirements !== [] && blank($overrideReason)) {
                     throw ValidationException::withMessages([
@@ -305,7 +290,11 @@ class ApplicationController extends Controller
 
             $course = Course::query()->findOrFail($lockedApplication->course_id);
             $applicant = Applicant::query()->with('student')->findOrFail($lockedApplication->applicant_id);
-            $unmetRequirements = $prerequisiteEligibility->unmetHardRequirements($course, $applicant->student);
+            $unmetRequirements = $prerequisiteEligibility->unmetHardRequirements(
+                $course,
+                $applicant->student,
+                $lockedApplication,
+            );
             $overrideReason = $validated['prerequisite_override_reason'] ?? null;
             if ($unmetRequirements !== [] && blank($overrideReason)) {
                 throw ValidationException::withMessages([
@@ -380,16 +369,5 @@ class ApplicationController extends Controller
         abort_unless($actor instanceof User, 401);
 
         return $actor;
-    }
-
-    private function publicActor(): User
-    {
-        $user = new User;
-        $user->forceFill([
-            'name' => 'Public admissions',
-            'email' => 'public-admissions@localhost',
-        ]);
-
-        return $user;
     }
 }
